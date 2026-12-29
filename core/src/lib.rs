@@ -1,5 +1,6 @@
 pub mod db;
 pub mod engine;
+pub mod excel;
 pub mod models;
 
 #[tauri::command]
