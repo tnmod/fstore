@@ -1,0 +1,712 @@
+import { create } from "zustand";
+
+import { api } from "@/lib/tauri";
+import { extractErrorMessage, todayIsoDate } from "@/lib/format";
+import type {
+  DiscrepancyLogInput,
+  DraftPayload,
+  ExportResult,
+  FileInspectResult,
+  MasterWorkbookPreview,
+  MiskeyPairSuggestion,
+  NewMasterItemInput,
+  OverrideInput,
+  ReconciliationResult,
+  ReconciliationRow,
+  SourceMode,
+} from "@/types/fstore";
+
+export type EditableField =
+  | "prevStock"
+  | "nhap"
+  | "ban"
+  | "xuatHuy"
+  | "closingStock";
+
+const DEFAULT_STORE_NAME = "PARIS BAGUETTE - Sky Garden";
+let draftTimer: ReturnType<typeof setTimeout> | null = null;
+
+function round6(n: number): number {
+  const r = Math.round(n * 1e6) / 1e6;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+function computeRowDiff(row: ReconciliationRow): number {
+  return round6(
+    row.prevStockFinal +
+      row.nhapFinal -
+      row.banFinal -
+      row.xuatHuyFinal -
+      row.closingFinal,
+  );
+}
+
+function computePairsClient(rows: ReconciliationRow[]): MiskeyPairSuggestion[] {
+  const pos = rows.filter((r) => r.diff > 1e-6);
+  const neg = rows.filter((r) => r.diff < -1e-6);
+  const suggestions: MiskeyPairSuggestion[] = [];
+
+  for (const p of pos) {
+    for (const n of neg) {
+      const sameGroup =
+        p.productGroup !== "" &&
+        p.productGroup === n.productGroup &&
+        p.productGroup !== "OTHER";
+      const exactOffset = Math.abs(p.diff + n.diff) < 1e-6;
+      const sameUnit = p.unitId.toUpperCase() === n.unitId.toUpperCase();
+
+      if (!exactOffset && !sameGroup) continue;
+
+      let score = 0;
+      const hints: string[] = [];
+      if (exactOffset) {
+        score += 60;
+        hints.push(`Đối xứng chính xác (+${round6(p.diff)} / ${round6(n.diff)})`);
+      } else {
+        const ratio =
+          Math.min(Math.abs(p.diff), Math.abs(n.diff)) /
+          Math.max(Math.abs(p.diff), Math.abs(n.diff));
+        score += Math.round(ratio * 25);
+      }
+      if (sameGroup) {
+        score += 30;
+        hints.push(`Cùng nhóm ${p.productGroup}`);
+      }
+      if (sameUnit) score += 10;
+
+      if (score >= 45) {
+        suggestions.push({
+          posItemId: p.itemId,
+          posItemName: p.itemName,
+          posDiff: p.diff,
+          negItemId: n.itemId,
+          negItemName: n.itemName,
+          negDiff: n.diff,
+          productGroup: sameGroup ? p.productGroup : "KHÁC",
+          score,
+          reasonHint: hints.join(" · "),
+          isExactOffset: exactOffset,
+        });
+      }
+    }
+  }
+
+  suggestions.sort((a, b) => b.score - a.score);
+  return suggestions;
+}
+
+function recomputeResult(
+  current: ReconciliationResult,
+  overrides: Record<string, OverrideInput>,
+): ReconciliationResult {
+  const rows = current.rows.map((r) => {
+    const ov = overrides[r.itemId];
+    const next: ReconciliationRow = { ...r };
+    const overriddenFields: string[] = [];
+
+    if (ov?.prevStock != null) {
+      next.prevStockFinal = ov.prevStock;
+      if (Math.abs(ov.prevStock - r.prevStockRaw) > 1e-6) overriddenFields.push("prevStock");
+    } else {
+      next.prevStockFinal = r.prevStockRaw;
+    }
+
+    if (ov?.nhap != null) {
+      next.nhapFinal = ov.nhap;
+      if (Math.abs(ov.nhap - r.nhapRaw) > 1e-6) overriddenFields.push("nhap");
+    } else {
+      next.nhapFinal = r.nhapRaw;
+    }
+
+    if (ov?.ban != null) {
+      next.banFinal = ov.ban;
+      if (Math.abs(ov.ban - r.banRaw) > 1e-6) overriddenFields.push("ban");
+    } else {
+      next.banFinal = r.banRaw;
+    }
+
+    if (ov?.xuatHuy != null) {
+      next.xuatHuyFinal = ov.xuatHuy;
+      if (Math.abs(ov.xuatHuy - r.xuatHuyRaw) > 1e-6) overriddenFields.push("xuatHuy");
+    } else {
+      next.xuatHuyFinal = r.xuatHuyRaw;
+    }
+
+    if (ov?.closingStock != null) {
+      next.closingFinal = ov.closingStock;
+      if (Math.abs(ov.closingStock - r.closingRaw) > 1e-6) overriddenFields.push("closingStock");
+    } else {
+      next.closingFinal = r.closingRaw;
+    }
+
+    next.overriddenFields = overriddenFields;
+    next.overrideReason = ov?.reason ?? null;
+    next.diff = computeRowDiff(next);
+    return next;
+  });
+
+  let matched = 0;
+  let missing = 0;
+  let surplus = 0;
+  let overridden = 0;
+  for (const r of rows) {
+    if (Math.abs(r.diff) < 1e-6) matched++;
+    else if (r.diff > 1e-6) missing++;
+    else surplus++;
+    if (r.overriddenFields.length > 0) overridden++;
+  }
+
+  return {
+    ...current,
+    rows,
+    pairSuggestions: computePairsClient(rows),
+    summary: {
+      ...current.summary,
+      totalItems: rows.length,
+      matchedCount: matched,
+      missingCount: missing,
+      surplusCount: surplus,
+      discrepancyCount: missing + surplus,
+      overriddenCount: overridden,
+    },
+  };
+}
+
+interface ReconcileState {
+  step: 1 | 2 | 3;
+  reconcileDate: string;
+  storeName: string;
+  sourceMode: SourceMode;
+
+  masterWorkbookPath: string | null;
+  masterPreview: MasterWorkbookPreview | null;
+  masterSheetName: string | null;
+  prevBlockStartCol: number | null;
+
+  nhapPaths: string[];
+  salesPath: string | null;
+  salesSheetName: string | null;
+  xuatPaths: string[];
+  kiemkePath: string | null;
+
+  inspectedFiles: Record<string, FileInspectResult>;
+  unclassifiedFiles: FileInspectResult[];
+
+  overrides: Record<string, OverrideInput>;
+  discrepancyNotes: Record<string, DiscrepancyLogInput>;
+  addedMasterItems: NewMasterItemInput[];
+
+  result: ReconciliationResult | null;
+  lastExportResult: ExportResult | null;
+
+  isLoading: boolean;
+  isSavingDraft: boolean;
+  draftSavedAt: string | null;
+  hasDraftBanner: boolean;
+  error: string | null;
+
+  // Navigation & meta
+  setStep: (step: 1 | 2 | 3) => void;
+  setReconcileDate: (date: string) => void;
+  setSourceMode: (mode: SourceMode) => void;
+  setError: (err: string | null) => void;
+
+  // Files & Master preview
+  ingestFiles: (paths: string[], explicitType?: FileInspectResult["detectedFileType"] | null) => Promise<void>;
+  assignUnclassifiedFile: (path: string, targetType: FileInspectResult["detectedFileType"]) => Promise<void>;
+  removeUnclassifiedFile: (path: string) => void;
+  setMasterWorkbook: (path: string, sheetName?: string | null) => Promise<void>;
+  setMasterSheet: (sheetName: string) => Promise<void>;
+  setPrevBlockStartCol: (col: number) => void;
+  removeInputFile: (slot: "master" | "nhap" | "sales" | "xuat" | "kiemke", path?: string) => void;
+  setSalesSheetName: (sheetName: string) => void;
+
+  // Run & Drafts
+  runReconciliation: () => Promise<boolean>;
+  addMasterItemAndRerun: (item: NewMasterItemInput) => Promise<boolean>;
+  saveDraftNow: () => Promise<void>;
+  scheduleDraftSave: () => void;
+  loadLatestDraft: () => Promise<DraftPayload | null>;
+  hydrateFromDraft: (draft: DraftPayload) => Promise<void>;
+  clearDraftBanner: () => void;
+  resetSession: () => void;
+
+  // Step 2 Editing
+  applyOverride: (itemId: string, field: EditableField, value: number) => void;
+  updateOverrideReason: (itemId: string, reason: string) => void;
+  undoOverride: (itemId: string, field?: EditableField) => void;
+  upsertDiscrepancyNote: (itemId: string, patch: Partial<DiscrepancyLogInput>) => void;
+  confirmMiskeyPair: (posItemId: string, negItemId: string, reasonHint?: string) => void;
+
+  // Step 3 Finalize
+  setLastExportResult: (res: ExportResult | null) => void;
+}
+
+export const useReconcileStore = create<ReconcileState>((set, get) => ({
+  step: 1,
+  reconcileDate: todayIsoDate(),
+  storeName: DEFAULT_STORE_NAME,
+  sourceMode: "excel",
+
+  masterWorkbookPath: null,
+  masterPreview: null,
+  masterSheetName: null,
+  prevBlockStartCol: null,
+
+  nhapPaths: [],
+  salesPath: null,
+  salesSheetName: null,
+  xuatPaths: [],
+  kiemkePath: null,
+
+  inspectedFiles: {},
+  unclassifiedFiles: [],
+
+  overrides: {},
+  discrepancyNotes: {},
+  addedMasterItems: [],
+
+  result: null,
+  lastExportResult: null,
+
+  isLoading: false,
+  isSavingDraft: false,
+  draftSavedAt: null,
+  hasDraftBanner: false,
+  error: null,
+
+  setStep: (step) => set({ step }),
+  setReconcileDate: (reconcileDate) => {
+    set({ reconcileDate });
+    get().scheduleDraftSave();
+  },
+  setSourceMode: (sourceMode) => {
+    set({ sourceMode });
+    get().scheduleDraftSave();
+  },
+  setError: (error) => set({ error }),
+
+  ingestFiles: async (paths, explicitType = null) => {
+    if (paths.length === 0) return;
+    set({ isLoading: true, error: null });
+    try {
+      const inspected = await api.inspectInputFiles(paths, explicitType);
+      const state = get();
+      const nextInspected = { ...state.inspectedFiles };
+      let nextMaster = state.masterWorkbookPath;
+      let nextNhap = [...state.nhapPaths];
+      let nextSales = state.salesPath;
+      let nextSalesSheet = state.salesSheetName;
+      let nextXuat = [...state.xuatPaths];
+      let nextKiemKe = state.kiemkePath;
+      let nextUnclassified = [...state.unclassifiedFiles];
+      let nextDate = state.reconcileDate;
+      let detectedMasterToLoad: string | null = null;
+      const dateCandidates: string[] = [];
+
+      for (const info of inspected) {
+        nextInspected[info.path] = info;
+        // Remove from unclassified if previously there
+        nextUnclassified = nextUnclassified.filter((u) => u.path !== info.path);
+
+        const routeType = explicitType ?? info.detectedFileType;
+        switch (routeType) {
+          case "masterWorkbook":
+            nextMaster = info.path;
+            detectedMasterToLoad = info.path;
+            break;
+          case "nhapKho":
+            if (!nextNhap.includes(info.path)) nextNhap.push(info.path);
+            if (info.detectedDate) dateCandidates.push(info.detectedDate);
+            break;
+          case "salesPos":
+            nextSales = info.path;
+            nextSalesSheet = info.selectedSheet ?? info.sheets[0] ?? null;
+            if (info.detectedDate) dateCandidates.push(info.detectedDate);
+            break;
+          case "xuatHuy":
+            if (!nextXuat.includes(info.path)) nextXuat.push(info.path);
+            if (info.detectedDate) dateCandidates.push(info.detectedDate);
+            break;
+          case "kiemKe":
+            nextKiemKe = info.path;
+            if (info.detectedDate) dateCandidates.push(info.detectedDate);
+            break;
+          default:
+            nextUnclassified.push(info);
+            break;
+        }
+      }
+
+      // Auto-fill reconcileDate from detected daily files if user hasn't run yet
+      if (!state.result && dateCandidates.length > 0) {
+        nextDate = dateCandidates[0];
+      }
+
+      set({
+        inspectedFiles: nextInspected,
+        masterWorkbookPath: nextMaster,
+        nhapPaths: nextNhap,
+        salesPath: nextSales,
+        salesSheetName: nextSalesSheet,
+        xuatPaths: nextXuat,
+        kiemkePath: nextKiemKe,
+        unclassifiedFiles: nextUnclassified,
+        reconcileDate: nextDate,
+        isLoading: false,
+      });
+
+      if (detectedMasterToLoad) {
+        await get().setMasterWorkbook(detectedMasterToLoad);
+      }
+      get().scheduleDraftSave();
+    } catch (err) {
+      set({ error: extractErrorMessage(err), isLoading: false });
+    }
+  },
+
+  assignUnclassifiedFile: async (path, targetType) => {
+    set((s) => ({
+      unclassifiedFiles: s.unclassifiedFiles.filter((u) => u.path !== path),
+    }));
+    await get().ingestFiles([path], targetType);
+  },
+
+  removeUnclassifiedFile: (path) => {
+    set((s) => ({
+      unclassifiedFiles: s.unclassifiedFiles.filter((u) => u.path !== path),
+    }));
+  },
+
+  setMasterWorkbook: async (path, sheetName = null) => {
+    set({ isLoading: true, error: null });
+    try {
+      const preview = await api.previewMasterWorkbook(path, sheetName);
+      set({
+        masterWorkbookPath: path,
+        masterPreview: preview,
+        masterSheetName: preview.selectedSheet,
+        prevBlockStartCol: preview.defaultPrevBlockCol ?? null,
+        isLoading: false,
+      });
+      get().scheduleDraftSave();
+    } catch (err) {
+      set({ error: extractErrorMessage(err), isLoading: false });
+    }
+  },
+
+  setMasterSheet: async (sheetName) => {
+    const path = get().masterWorkbookPath;
+    if (!path) return;
+    await get().setMasterWorkbook(path, sheetName);
+  },
+
+  setPrevBlockStartCol: (prevBlockStartCol) => {
+    set({ prevBlockStartCol });
+    get().scheduleDraftSave();
+  },
+
+  removeInputFile: (slot, path) => {
+    set((s) => {
+      if (slot === "master") {
+        return {
+          masterWorkbookPath: null,
+          masterPreview: null,
+          masterSheetName: null,
+          prevBlockStartCol: null,
+        };
+      }
+      if (slot === "nhap") {
+        return { nhapPaths: s.nhapPaths.filter((p) => p !== path) };
+      }
+      if (slot === "sales") {
+        return { salesPath: null, salesSheetName: null };
+      }
+      if (slot === "xuat") {
+        return { xuatPaths: s.xuatPaths.filter((p) => p !== path) };
+      }
+      return { kiemkePath: null };
+    });
+    get().scheduleDraftSave();
+  },
+
+  setSalesSheetName: (salesSheetName) => {
+    set({ salesSheetName });
+    get().scheduleDraftSave();
+  },
+
+  runReconciliation: async () => {
+    const s = get();
+    set({ isLoading: true, error: null, lastExportResult: null });
+    try {
+      const result = await api.runReconciliation({
+        reconcileDate: s.reconcileDate,
+        sourceMode: s.sourceMode,
+        masterWorkbookPath: s.masterWorkbookPath,
+        masterSheetName: s.masterSheetName,
+        prevBlockStartCol: s.prevBlockStartCol,
+        nhapPaths: s.nhapPaths,
+        salesPath: s.salesPath,
+        salesSheetName: s.salesSheetName,
+        xuatPaths: s.xuatPaths,
+        kiemkePath: s.kiemkePath,
+        overrides: s.overrides,
+        addedMasterItems: s.addedMasterItems,
+      });
+      set({ result, step: 2, isLoading: false, hasDraftBanner: false });
+      await get().saveDraftNow();
+      return true;
+    } catch (err) {
+      set({ error: extractErrorMessage(err), isLoading: false });
+      return false;
+    }
+  },
+
+  addMasterItemAndRerun: async (item) => {
+    set((s) => ({
+      addedMasterItems: [
+        ...s.addedMasterItems.filter((x) => x.itemId !== item.itemId),
+        item,
+      ],
+    }));
+    return get().runReconciliation();
+  },
+
+  saveDraftNow: async () => {
+    const s = get();
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    set({ isSavingDraft: true });
+    try {
+      const payload: DraftPayload = {
+        reconcileDate: s.reconcileDate,
+        storeName: s.storeName,
+        sourceMode: s.sourceMode,
+        masterWorkbookPath: s.masterWorkbookPath,
+        masterSheetName: s.masterSheetName,
+        prevBlockStartCol: s.prevBlockStartCol,
+        nhapPaths: s.nhapPaths,
+        salesPath: s.salesPath,
+        salesSheetName: s.salesSheetName,
+        xuatPaths: s.xuatPaths,
+        kiemkePath: s.kiemkePath,
+        overrides: s.overrides,
+        discrepancyNotes: s.discrepancyNotes,
+        addedMasterItems: s.addedMasterItems,
+        result: s.result,
+        updatedAt: new Date().toISOString(),
+      };
+      await api.saveDraft(payload);
+      set({ isSavingDraft: false, draftSavedAt: payload.updatedAt ?? null });
+    } catch {
+      set({ isSavingDraft: false });
+    }
+  },
+
+  scheduleDraftSave: () => {
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      void get().saveDraftNow();
+    }, 800);
+  },
+
+  loadLatestDraft: async () => {
+    try {
+      const draft = await api.loadLatestDraft();
+      if (draft) {
+        set({ hasDraftBanner: true });
+      }
+      return draft;
+    } catch {
+      return null;
+    }
+  },
+
+  hydrateFromDraft: async (draft) => {
+    set({
+      reconcileDate: draft.reconcileDate,
+      storeName: draft.storeName || DEFAULT_STORE_NAME,
+      sourceMode: draft.sourceMode,
+      masterWorkbookPath: draft.masterWorkbookPath ?? null,
+      masterSheetName: draft.masterSheetName ?? null,
+      prevBlockStartCol: draft.prevBlockStartCol ?? null,
+      nhapPaths: draft.nhapPaths ?? [],
+      salesPath: draft.salesPath ?? null,
+      salesSheetName: draft.salesSheetName ?? null,
+      xuatPaths: draft.xuatPaths ?? [],
+      kiemkePath: draft.kiemkePath ?? null,
+      overrides: draft.overrides ?? {},
+      discrepancyNotes: draft.discrepancyNotes ?? {},
+      addedMasterItems: draft.addedMasterItems ?? [],
+      result: draft.result ?? null,
+      step: draft.result ? 2 : 1,
+      hasDraftBanner: false,
+      lastExportResult: null,
+      error: null,
+    });
+    if (draft.masterWorkbookPath) {
+      try {
+        const preview = await api.previewMasterWorkbook(
+          draft.masterWorkbookPath,
+          draft.masterSheetName ?? null,
+        );
+        set({
+          masterPreview: preview,
+          prevBlockStartCol:
+            draft.prevBlockStartCol ?? preview.defaultPrevBlockCol ?? null,
+        });
+      } catch {
+        // Keep draft open even if external workbook was moved
+      }
+    }
+  },
+
+  clearDraftBanner: () => set({ hasDraftBanner: false }),
+
+  resetSession: () => {
+    if (draftTimer) clearTimeout(draftTimer);
+    set({
+      step: 1,
+      reconcileDate: todayIsoDate(),
+      sourceMode: "excel",
+      masterWorkbookPath: null,
+      masterPreview: null,
+      masterSheetName: null,
+      prevBlockStartCol: null,
+      nhapPaths: [],
+      salesPath: null,
+      salesSheetName: null,
+      xuatPaths: [],
+      kiemkePath: null,
+      inspectedFiles: {},
+      unclassifiedFiles: [],
+      overrides: {},
+      discrepancyNotes: {},
+      addedMasterItems: [],
+      result: null,
+      lastExportResult: null,
+      hasDraftBanner: false,
+      error: null,
+    });
+  },
+
+  applyOverride: (itemId, field, value) => {
+    const s = get();
+    if (!Number.isFinite(value)) return;
+    const nextOverrides: Record<string, OverrideInput> = {
+      ...s.overrides,
+      [itemId]: {
+        ...(s.overrides[itemId] ?? {}),
+        [field]: value,
+      },
+    };
+    const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
+    set({ overrides: nextOverrides, result: nextResult });
+    get().scheduleDraftSave();
+  },
+
+  updateOverrideReason: (itemId, reason) => {
+    const s = get();
+    const nextOverrides: Record<string, OverrideInput> = {
+      ...s.overrides,
+      [itemId]: {
+        ...(s.overrides[itemId] ?? {}),
+        reason,
+      },
+    };
+    const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
+    set({ overrides: nextOverrides, result: nextResult });
+    get().scheduleDraftSave();
+  },
+
+  undoOverride: (itemId, field) => {
+    const s = get();
+    const nextOverrides: Record<string, OverrideInput> = { ...s.overrides };
+    if (!field) {
+      delete nextOverrides[itemId];
+    } else if (nextOverrides[itemId]) {
+      const updated = { ...nextOverrides[itemId] };
+      delete updated[field];
+      const hasAny =
+        updated.prevStock != null ||
+        updated.nhap != null ||
+        updated.ban != null ||
+        updated.xuatHuy != null ||
+        updated.closingStock != null;
+      if (hasAny) {
+        nextOverrides[itemId] = updated;
+      } else {
+        delete nextOverrides[itemId];
+      }
+    }
+    const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
+    set({ overrides: nextOverrides, result: nextResult });
+    get().scheduleDraftSave();
+  },
+
+  upsertDiscrepancyNote: (itemId, patch) => {
+    const s = get();
+    const row = s.result?.rows.find((r) => r.itemId === itemId);
+    const existing = s.discrepancyNotes[itemId];
+    const nextNote: DiscrepancyLogInput = {
+      itemId,
+      itemName: patch.itemName ?? existing?.itemName ?? row?.itemName ?? "",
+      diffQty: patch.diffQty ?? existing?.diffQty ?? row?.diff ?? 0,
+      reasonType: patch.reasonType ?? existing?.reasonType ?? "Khác",
+      pairedItemId:
+        patch.pairedItemId !== undefined
+          ? patch.pairedItemId
+          : (existing?.pairedItemId ?? null),
+      note: patch.note ?? existing?.note ?? "",
+      resolutionStatus:
+        patch.resolutionStatus ?? existing?.resolutionStatus ?? "chưa xử lý",
+    };
+    set({
+      discrepancyNotes: {
+        ...s.discrepancyNotes,
+        [itemId]: nextNote,
+      },
+    });
+    get().scheduleDraftSave();
+  },
+
+  confirmMiskeyPair: (posItemId, negItemId, reasonHint) => {
+    const s = get();
+    const posRow = s.result?.rows.find((r) => r.itemId === posItemId);
+    const negRow = s.result?.rows.find((r) => r.itemId === negItemId);
+    if (!posRow || !negRow) return;
+
+    const baseNote = reasonHint
+      ? `Nghi ngờ bấm nhầm cặp ${posItemId} ↔ ${negItemId} (${reasonHint})`
+      : `Nghi ngờ bấm nhầm cặp ${posItemId} ↔ ${negItemId}`;
+
+    set({
+      discrepancyNotes: {
+        ...s.discrepancyNotes,
+        [posItemId]: {
+          itemId: posItemId,
+          itemName: posRow.itemName,
+          diffQty: posRow.diff,
+          reasonType: "Bấm nhầm mã",
+          pairedItemId: negItemId,
+          note: baseNote,
+          resolutionStatus: "đã ghép cặp",
+        },
+        [negItemId]: {
+          itemId: negItemId,
+          itemName: negRow.itemName,
+          diffQty: negRow.diff,
+          reasonType: "Bấm nhầm mã",
+          pairedItemId: posItemId,
+          note: baseNote,
+          resolutionStatus: "đã ghép cặp",
+        },
+      },
+    });
+    get().scheduleDraftSave();
+  },
+
+  setLastExportResult: (lastExportResult) => set({ lastExportResult }),
+}));
