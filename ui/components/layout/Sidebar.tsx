@@ -101,17 +101,12 @@ export function Sidebar() {
           F
         </div>
         {!sidebarCollapsed ? (
-          <div className="min-w-0 flex items-baseline gap-1.5">
-            <span
-              translate="no"
-              className="font-semibold text-[13px] tracking-tight text-foreground"
-            >
-              fstore
-            </span>
-            <span className="text-[11px] text-muted-foreground truncate">
-              Sky Garden
-            </span>
-          </div>
+          <span
+            translate="no"
+            className="font-semibold text-[13px] tracking-tight text-foreground"
+          >
+            fstore
+          </span>
         ) : null}
       </div>
 

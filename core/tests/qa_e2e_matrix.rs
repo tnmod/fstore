@@ -418,7 +418,7 @@ fn qa_full_9_case_matrix() {
         &db_chain,
         FinalizeExportRequest {
             reconcile_date: "2026-12-28".to_string(),
-            store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+            store_name: "fstore".to_string(),
             source_mode: SourceMode::Excel,
             source_workbook_path: Some(m28.to_string_lossy().to_string()),
             source_sheet_name: Some("THÁNG 12".to_string()),
@@ -616,7 +616,7 @@ fn qa_full_9_case_matrix() {
     let out_case5b = tmp.join("case5_29_12_mode_b.xlsx");
     let exp5b = export_mode_b_clean(&ModeBExportRequest {
         output_path: out_case5b.clone(),
-        store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+        store_name: "fstore".to_string(),
         reconcile_date: "2026-12-29".to_string(),
         prev_date_label: Some("2026-12-28".to_string()),
         write_note_lech: true,
@@ -694,7 +694,7 @@ fn qa_full_9_case_matrix() {
         &db_chain,
         FinalizeExportRequest {
             reconcile_date: "2026-12-28".to_string(),
-            store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+            store_name: "fstore".to_string(),
             source_mode: SourceMode::Sqlite,
             source_workbook_path: None,
             source_sheet_name: None,
@@ -759,7 +759,7 @@ fn qa_full_9_case_matrix() {
 
         let err_b = export_mode_b_clean(&ModeBExportRequest {
             output_path: locked_path.clone(),
-            store_name: "PARIS BAGUETTE".to_string(),
+            store_name: "fstore".to_string(),
             reconcile_date: "2026-12-28".to_string(),
             prev_date_label: None,
             write_note_lech: false,

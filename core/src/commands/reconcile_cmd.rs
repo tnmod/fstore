@@ -413,7 +413,7 @@ mod tests {
             &db,
             FinalizeExportRequest {
                 reconcile_date: "2026-12-28".to_string(),
-                store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+                store_name: "fstore".to_string(),
                 source_mode: SourceMode::Excel,
                 source_workbook_path: None,
                 source_sheet_name: None,
@@ -444,7 +444,7 @@ mod tests {
         let out = std::env::temp_dir().join("fstore_test_cmd_reopen.xlsx");
         let req = FinalizeExportRequest {
             reconcile_date: "2026-12-28".to_string(),
-            store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+            store_name: "fstore".to_string(),
             source_mode: SourceMode::Sqlite,
             source_workbook_path: None,
             source_sheet_name: None,
@@ -492,7 +492,7 @@ mod tests {
             &db,
             FinalizeExportRequest {
                 reconcile_date: "2026-12-29".to_string(),
-                store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+                store_name: "fstore".to_string(),
                 source_mode: SourceMode::Sqlite,
                 source_workbook_path: None,
                 source_sheet_name: None,
@@ -533,7 +533,7 @@ mod tests {
             &db,
             FinalizeExportRequest {
                 reconcile_date: "2027-01-01".to_string(),
-                store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+                store_name: "fstore".to_string(),
                 source_mode: SourceMode::Excel,
                 source_workbook_path: Some(src.to_string_lossy().to_string()),
                 source_sheet_name: Some("THÁNG 12".to_string()),

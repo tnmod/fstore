@@ -420,7 +420,7 @@ let mockSessions: SessionDetail[] = [
     summary: {
       id: 103,
       reconcileDate: "2026-12-27",
-      storeName: "PARIS BAGUETTE - Sky Garden",
+      storeName: "fstore",
       sourceMode: "excel",
       sourceWorkbookPath: SAMPLE_DEMO_PATHS[0],
       sourceSheetName: "THÁNG 12",
@@ -453,7 +453,7 @@ let mockSessions: SessionDetail[] = [
     summary: {
       id: 102,
       reconcileDate: "2026-12-26",
-      storeName: "PARIS BAGUETTE - Sky Garden",
+      storeName: "fstore",
       sourceMode: "sqlite",
       sourceWorkbookPath: SAMPLE_DEMO_PATHS[0],
       sourceSheetName: "THÁNG 12",
@@ -472,7 +472,7 @@ let mockSessions: SessionDetail[] = [
     summary: {
       id: 101,
       reconcileDate: "2026-12-25",
-      storeName: "PARIS BAGUETTE - Sky Garden",
+      storeName: "fstore",
       sourceMode: "excel",
       sourceWorkbookPath: SAMPLE_DEMO_PATHS[0],
       sourceSheetName: "THÁNG 12",
@@ -539,13 +539,13 @@ export const devPreviewMock = {
         typeMismatch: Boolean(fileType && detected !== "unknown" && fileType !== detected),
         sheets:
           detected === "salesPos"
-            ? ["180424-PARIS BAGUETTE - Sky Ga", "Tất cả cửa hàng"]
+            ? ["Cửa hàng", "Tất cả cửa hàng"]
             : detected === "masterWorkbook"
               ? ["THÁNG 10", "THÁNG 11", "THÁNG 12", "Sheet2", "NOTE LỆCH THÁNG 12"]
               : ["Dữ liệu"],
         selectedSheet:
           detected === "salesPos"
-            ? "180424-PARIS BAGUETTE - Sky Ga"
+            ? "Cửa hàng"
             : detected === "masterWorkbook"
               ? "THÁNG 12"
               : "Dữ liệu",

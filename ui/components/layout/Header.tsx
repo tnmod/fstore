@@ -43,7 +43,6 @@ const STEPS = [
 
 export function Header() {
   const { activeRoute, sidebarCollapsed, toggleSidebar } = useNavigationStore();
-  const storeName = useReconcileStore((s) => s.storeName);
   const reconcileDate = useReconcileStore((s) => s.reconcileDate);
   const setReconcileDate = useReconcileStore((s) => s.setReconcileDate);
   const step = useReconcileStore((s) => s.step);
@@ -104,15 +103,12 @@ export function Header() {
 
           {activeRoute === "reconcile" ? (
             <div className="flex items-center gap-2 min-w-0">
-              <h1 className="text-[13px] font-semibold tracking-tight truncate hidden md:block">
-                {storeName}
-              </h1>
-              <h1 className="text-[13px] font-semibold tracking-tight truncate md:hidden">
+              <h1 className="text-[13px] font-semibold tracking-tight truncate">
                 {ROUTE_TITLES.reconcile}
               </h1>
               <span
                 aria-hidden="true"
-                className="text-border hidden md:inline"
+                className="text-border hidden sm:inline"
               >
                 /
               </span>
@@ -134,15 +130,6 @@ export function Header() {
             </div>
           ) : (
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs text-muted-foreground hidden md:inline truncate">
-                {storeName}
-              </span>
-              <span
-                aria-hidden="true"
-                className="text-border hidden md:inline"
-              >
-                /
-              </span>
               <h1 className="text-[13px] font-semibold tracking-tight truncate">
                 {ROUTE_TITLES[activeRoute]}
               </h1>

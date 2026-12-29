@@ -349,7 +349,7 @@ fn test_dec28_full_reconciliation_parity_142_items() {
     let out_b = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/dec28_mode_b_out.xlsx");
     let res_b = export_mode_b_clean(&ModeBExportRequest {
         output_path: out_b.clone(),
-        store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+        store_name: "fstore".to_string(),
         reconcile_date: "2026-12-28".to_string(),
         prev_date_label: Some("2026-12-27".to_string()),
         write_note_lech: true,
@@ -537,7 +537,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
         &db,
         FinalizeExportRequest {
             reconcile_date: "2026-12-28".to_string(),
-            store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+            store_name: "fstore".to_string(),
             source_mode: SourceMode::Excel,
             source_workbook_path: Some(src_output.to_string_lossy().to_string()),
             source_sheet_name: Some("THÁNG 12".to_string()),
@@ -652,7 +652,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
         &db,
         FinalizeExportRequest {
             reconcile_date: "2026-12-28".to_string(),
-            store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+            store_name: "fstore".to_string(),
             source_mode: SourceMode::Excel,
             source_workbook_path: Some(out_raw.to_string_lossy().to_string()),
             source_sheet_name: Some("THÁNG 12".to_string()),
@@ -801,7 +801,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
     let out_b = target_dir.join("real_e2e_mode_b_20261228.xlsx");
     export_mode_b_clean(&ModeBExportRequest {
         output_path: out_b.clone(),
-        store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+        store_name: "fstore".to_string(),
         reconcile_date: "2026-12-28".to_string(),
         prev_date_label: Some("2026-12-27".to_string()),
         write_note_lech: false,

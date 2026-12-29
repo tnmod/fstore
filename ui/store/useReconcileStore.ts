@@ -23,7 +23,7 @@ export type EditableField =
   | "xuatHuy"
   | "closingStock";
 
-const DEFAULT_STORE_NAME = "PARIS BAGUETTE - Sky Garden";
+const DEFAULT_STORE_NAME = "fstore";
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
 let draftSaveEpoch = 0;
 let masterPreviewSeq = 0;

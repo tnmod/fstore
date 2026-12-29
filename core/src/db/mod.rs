@@ -954,7 +954,7 @@ mod tests {
             "CREATE TABLE reconciliation_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 reconcile_date TEXT NOT NULL,
-                store_name TEXT NOT NULL DEFAULT 'PARIS BAGUETTE - Sky Garden',
+                store_name TEXT NOT NULL DEFAULT 'fstore',
                 source_mode TEXT NOT NULL,
                 source_workbook_path TEXT,
                 source_sheet_name TEXT,
@@ -1016,7 +1016,7 @@ mod tests {
         let sid = db
             .finalize_session_atomic(
                 "2026-12-23",
-                "PARIS BAGUETTE - Sky Garden",
+                "fstore",
                 SourceMode::Excel,
                 None,
                 None,
@@ -1052,7 +1052,7 @@ mod tests {
 
         db.finalize_session_atomic(
             "2026-12-28",
-            "PARIS BAGUETTE - Sky Garden",
+            "fstore",
             SourceMode::Excel,
             Some("test.xlsx"),
             Some("THÁNG 12"),
@@ -1072,7 +1072,7 @@ mod tests {
         // Atomic re-finalize replaces both old FINALIZED & DRAFT without duplicating logs
         db.finalize_session_atomic(
             "2026-12-28",
-            "PARIS BAGUETTE - Sky Garden",
+            "fstore",
             SourceMode::Excel,
             Some("test.xlsx"),
             Some("THÁNG 12"),
@@ -1093,7 +1093,7 @@ mod tests {
         let lines = vec![sample_row("VN101694", "BRIOCHE BREAD", 0.0)];
         db.finalize_session_atomic(
             "2026-12-26",
-            "PARIS BAGUETTE - Sky Garden",
+            "fstore",
             SourceMode::Sqlite,
             None,
             None,

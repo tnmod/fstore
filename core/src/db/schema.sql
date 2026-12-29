@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS exclusion_rules (
 CREATE TABLE IF NOT EXISTS reconciliation_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     reconcile_date TEXT NOT NULL,
-    store_name TEXT NOT NULL DEFAULT 'PARIS BAGUETTE - Sky Garden',
+    store_name TEXT NOT NULL DEFAULT 'fstore',
     source_mode TEXT NOT NULL,
     source_workbook_path TEXT,
     source_sheet_name TEXT,
