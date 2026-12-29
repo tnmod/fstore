@@ -1,3 +1,7 @@
+pub mod db;
+pub mod engine;
+pub mod models;
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Xin chào từ Rust core! Đã kết nối với {name}.")

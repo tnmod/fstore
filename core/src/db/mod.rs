@@ -1,0 +1,934 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use thiserror::Error;
+
+use crate::models::{
+    DiscrepancyLogInput, DiscrepancyLogRecord, DraftPayload, ExclusionRule, ExclusionRuleType,
+    MasterItem, ReconciliationRow, SessionDetail, SessionSummary, SkuAlias, SourceMode,
+};
+
+#[derive(Debug, Error)]
+pub enum DbError {
+    #[error("Lỗi cơ sở dữ liệu SQLite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("Lỗi JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Lỗi khóa dữ liệu nội bộ")]
+    Lock,
+    #[error("Không tìm thấy dữ liệu: {0}")]
+    NotFound(String),
+}
+
+pub struct Database {
+    conn: Mutex<Connection>,
+}
+
+fn norm_code(raw: &str) -> String {
+    raw.trim().to_uppercase()
+}
+
+fn source_mode_to_str(mode: SourceMode) -> &'static str {
+    match mode {
+        SourceMode::Excel => "EXCEL",
+        SourceMode::Sqlite => "SQLITE",
+    }
+}
+
+fn source_mode_from_str(s: &str) -> SourceMode {
+    match s.trim().to_uppercase().as_str() {
+        "SQLITE" => SourceMode::Sqlite,
+        _ => SourceMode::Excel,
+    }
+}
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Self, DbError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+        let conn = Connection::open(path)?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    pub fn open_in_memory() -> Result<Self, DbError> {
+        let conn = Connection::open_in_memory()?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    fn init_schema(&self) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute_batch(include_str!("schema.sql"))?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Master Items
+    // -------------------------------------------------------------------------
+    pub fn list_master_items(&self, active_only: bool) -> Result<Vec<MasterItem>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let sql = if active_only {
+            "SELECT id, item_id, item_name, unit_id, product_group, sort_order, is_active, updated_at
+             FROM master_items WHERE is_active = 1 ORDER BY sort_order ASC, id ASC"
+        } else {
+            "SELECT id, item_id, item_name, unit_id, product_group, sort_order, is_active, updated_at
+             FROM master_items ORDER BY sort_order ASC, id ASC"
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |row| {
+            Ok(MasterItem {
+                id: Some(row.get(0)?),
+                item_id: row.get(1)?,
+                item_name: row.get(2)?,
+                unit_id: row.get(3)?,
+                product_group: row.get(4)?,
+                sort_order: row.get(5)?,
+                is_active: row.get::<_, i64>(6)? != 0,
+                updated_at: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn upsert_master_item(&self, item: &MasterItem) -> Result<MasterItem, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        Self::upsert_master_tx(&conn, item)
+    }
+
+    fn upsert_master_tx(conn: &Connection, item: &MasterItem) -> Result<MasterItem, DbError> {
+        let code = norm_code(&item.item_id);
+        let name = item.item_name.trim().to_string();
+        let unit = if item.unit_id.trim().is_empty() {
+            "CAI".to_string()
+        } else {
+            item.unit_id.trim().to_uppercase()
+        };
+        let group = if item.product_group.trim().is_empty() {
+            "OTHER".to_string()
+        } else {
+            item.product_group.trim().to_uppercase()
+        };
+        conn.execute(
+            "INSERT INTO master_items (item_id, item_name, unit_id, product_group, sort_order, is_active, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'))
+             ON CONFLICT(item_id) DO UPDATE SET
+               item_name = excluded.item_name,
+               unit_id = excluded.unit_id,
+               product_group = excluded.product_group,
+               sort_order = excluded.sort_order,
+               is_active = excluded.is_active,
+               updated_at = datetime('now')",
+            params![code, name, unit, group, item.sort_order, i64::from(item.is_active)],
+        )?;
+        let out = conn.query_row(
+            "SELECT id, item_id, item_name, unit_id, product_group, sort_order, is_active, updated_at
+             FROM master_items WHERE item_id = ?1",
+            params![code],
+            |row| {
+                Ok(MasterItem {
+                    id: Some(row.get(0)?),
+                    item_id: row.get(1)?,
+                    item_name: row.get(2)?,
+                    unit_id: row.get(3)?,
+                    product_group: row.get(4)?,
+                    sort_order: row.get(5)?,
+                    is_active: row.get::<_, i64>(6)? != 0,
+                    updated_at: row.get(7)?,
+                })
+            },
+        )?;
+        Ok(out)
+    }
+
+    pub fn bulk_upsert_master_items(&self, items: &[MasterItem]) -> Result<usize, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        for item in items {
+            Self::upsert_master_tx(&tx, item)?;
+        }
+        tx.commit()?;
+        Ok(items.len())
+    }
+
+    pub fn delete_master_item(&self, item_id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute(
+            "DELETE FROM master_items WHERE item_id = ?1",
+            params![norm_code(item_id)],
+        )?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // SKU Aliases
+    // -------------------------------------------------------------------------
+    pub fn list_sku_aliases(&self) -> Result<Vec<SkuAlias>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, source_code, target_item_id, source_name_hint, applies_to, note, created_at
+             FROM sku_aliases ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SkuAlias {
+                id: Some(row.get(0)?),
+                source_code: row.get(1)?,
+                target_item_id: row.get(2)?,
+                source_name_hint: row.get(3)?,
+                applies_to: row.get(4)?,
+                note: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn upsert_sku_alias(&self, alias: &SkuAlias) -> Result<SkuAlias, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let src = norm_code(&alias.source_code);
+        let target = norm_code(&alias.target_item_id);
+        let applies = if alias.applies_to.trim().is_empty() {
+            "ALL".to_string()
+        } else {
+            alias.applies_to.trim().to_uppercase()
+        };
+        conn.execute(
+            "INSERT INTO sku_aliases (source_code, target_item_id, source_name_hint, applies_to, note)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(source_code) DO UPDATE SET
+               target_item_id = excluded.target_item_id,
+               source_name_hint = excluded.source_name_hint,
+               applies_to = excluded.applies_to,
+               note = excluded.note",
+            params![src, target, alias.source_name_hint, applies, alias.note],
+        )?;
+        let out = conn.query_row(
+            "SELECT id, source_code, target_item_id, source_name_hint, applies_to, note, created_at
+             FROM sku_aliases WHERE source_code = ?1",
+            params![src],
+            |row| {
+                Ok(SkuAlias {
+                    id: Some(row.get(0)?),
+                    source_code: row.get(1)?,
+                    target_item_id: row.get(2)?,
+                    source_name_hint: row.get(3)?,
+                    applies_to: row.get(4)?,
+                    note: row.get(5)?,
+                    created_at: row.get(6)?,
+                })
+            },
+        )?;
+        Ok(out)
+    }
+
+    pub fn delete_sku_alias(&self, source_code: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute(
+            "DELETE FROM sku_aliases WHERE source_code = ?1",
+            params![norm_code(source_code)],
+        )?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Exclusion Rules
+    // -------------------------------------------------------------------------
+    pub fn list_exclusion_rules(&self, active_only: bool) -> Result<Vec<ExclusionRule>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let sql = if active_only {
+            "SELECT id, rule_type, pattern, is_active FROM exclusion_rules WHERE is_active = 1 ORDER BY id ASC"
+        } else {
+            "SELECT id, rule_type, pattern, is_active FROM exclusion_rules ORDER BY id ASC"
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |row| {
+            let rt: String = row.get(1)?;
+            Ok(ExclusionRule {
+                id: Some(row.get(0)?),
+                rule_type: ExclusionRuleType::from_db_str(&rt),
+                pattern: row.get(2)?,
+                is_active: row.get::<_, i64>(3)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn upsert_exclusion_rule(&self, rule: &ExclusionRule) -> Result<ExclusionRule, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let rt = rule.rule_type.as_db_str();
+        let pattern = rule.pattern.trim().to_string();
+        if let Some(id) = rule.id {
+            conn.execute(
+                "UPDATE exclusion_rules SET rule_type = ?1, pattern = ?2, is_active = ?3 WHERE id = ?4",
+                params![rt, pattern, i64::from(rule.is_active), id],
+            )?;
+        } else {
+            conn.execute(
+                "INSERT INTO exclusion_rules (rule_type, pattern, is_active)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(rule_type, pattern) DO UPDATE SET is_active = excluded.is_active",
+                params![rt, pattern, i64::from(rule.is_active)],
+            )?;
+        }
+        let out = conn.query_row(
+            "SELECT id, rule_type, pattern, is_active FROM exclusion_rules WHERE rule_type = ?1 AND pattern = ?2",
+            params![rt, pattern],
+            |row| {
+                let rtype: String = row.get(1)?;
+                Ok(ExclusionRule {
+                    id: Some(row.get(0)?),
+                    rule_type: ExclusionRuleType::from_db_str(&rtype),
+                    pattern: row.get(2)?,
+                    is_active: row.get::<_, i64>(3)? != 0,
+                })
+            },
+        )?;
+        Ok(out)
+    }
+
+    pub fn delete_exclusion_rule(&self, id: i64) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute("DELETE FROM exclusion_rules WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Sessions (DRAFT + FINALIZED with partial unique indexes)
+    // -------------------------------------------------------------------------
+    pub fn save_draft_session(&self, draft: &DraftPayload) -> Result<i64, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM reconciliation_sessions WHERE reconcile_date = ?1 AND status = 'DRAFT'",
+            params![draft.reconcile_date],
+        )?;
+        let mut payload = draft.clone();
+        payload.updated_at = Some(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+        let json = serde_json::to_string(&payload)?;
+        let (total, matched, disc) = if let Some(ref res) = draft.result {
+            (
+                res.summary.total_items as i64,
+                res.summary.matched_count as i64,
+                res.summary.discrepancy_count as i64,
+            )
+        } else {
+            (0, 0, 0)
+        };
+        tx.execute(
+            "INSERT INTO reconciliation_sessions
+               (reconcile_date, store_name, source_mode, source_workbook_path, source_sheet_name,
+                total_items, matched_count, discrepancy_count, status, draft_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'DRAFT', ?9, datetime('now'))",
+            params![
+                draft.reconcile_date,
+                draft.store_name,
+                source_mode_to_str(draft.source_mode),
+                draft.master_workbook_path,
+                draft.master_sheet_name,
+                total,
+                matched,
+                disc,
+                json,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn load_latest_draft(&self) -> Result<Option<DraftPayload>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT draft_json FROM reconciliation_sessions
+                 WHERE status = 'DRAFT' AND draft_json IS NOT NULL
+                 ORDER BY updated_at DESC, id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(s) => Ok(Some(serde_json::from_str(&s)?)),
+            None => Ok(None),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finalize_session_atomic(
+        &self,
+        reconcile_date: &str,
+        store_name: &str,
+        source_mode: SourceMode,
+        source_workbook_path: Option<&str>,
+        source_sheet_name: Option<&str>,
+        output_excel_path: Option<&str>,
+        lines: &[ReconciliationRow],
+        discrepancy_logs: &[DiscrepancyLogInput],
+        sync_master_items: bool,
+    ) -> Result<i64, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+
+        // Atomically replace any existing FINALIZED and DRAFT sessions for this date
+        tx.execute(
+            "DELETE FROM reconciliation_sessions WHERE reconcile_date = ?1 AND status IN ('FINALIZED', 'DRAFT')",
+            params![reconcile_date],
+        )?;
+
+        let total = lines.len() as i64;
+        let matched = lines.iter().filter(|l| l.diff.abs() < 1e-6).count() as i64;
+        let disc = total - matched;
+
+        tx.execute(
+            "INSERT INTO reconciliation_sessions
+               (reconcile_date, store_name, source_mode, source_workbook_path, source_sheet_name,
+                output_excel_path, total_items, matched_count, discrepancy_count, status, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'FINALIZED', datetime('now'))",
+            params![
+                reconcile_date,
+                store_name,
+                source_mode_to_str(source_mode),
+                source_workbook_path,
+                source_sheet_name,
+                output_excel_path,
+                total,
+                matched,
+                disc,
+            ],
+        )?;
+        let session_id = tx.last_insert_rowid();
+
+        for (idx, line) in lines.iter().enumerate() {
+            let alias_json = serde_json::to_string(&line.alias_breakdown)?;
+            let ov_json = serde_json::to_string(&line.overridden_fields)?;
+            tx.execute(
+                "INSERT INTO reconciliation_lines
+                   (session_id, item_id, item_name, unit_id, product_group, excel_row_index,
+                    prev_stock_raw, prev_stock_final, nhap_raw, nhap_final, ban_raw, ban_final,
+                    xuat_huy_raw, xuat_huy_final, closing_raw, closing_final, diff,
+                    has_zero_price_rows, sales_line_count, unit_price, alias_breakdown_json,
+                    overridden_fields_json, override_reason, sort_order)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                params![
+                    session_id,
+                    norm_code(&line.item_id),
+                    line.item_name,
+                    line.unit_id,
+                    line.product_group,
+                    line.excel_row_index,
+                    line.prev_stock_raw,
+                    line.prev_stock_final,
+                    line.nhap_raw,
+                    line.nhap_final,
+                    line.ban_raw,
+                    line.ban_final,
+                    line.xuat_huy_raw,
+                    line.xuat_huy_final,
+                    line.closing_raw,
+                    line.closing_final,
+                    line.diff,
+                    i64::from(line.has_zero_price_rows),
+                    line.sales_line_count as i64,
+                    line.unit_price,
+                    alias_json,
+                    ov_json,
+                    line.override_reason,
+                    idx as i32,
+                ],
+            )?;
+
+            if sync_master_items {
+                let m = MasterItem {
+                    id: None,
+                    item_id: line.item_id.clone(),
+                    item_name: line.item_name.clone(),
+                    unit_id: line.unit_id.clone(),
+                    product_group: line.product_group.clone(),
+                    sort_order: idx as i32,
+                    is_active: true,
+                    updated_at: None,
+                };
+                Self::upsert_master_tx(&tx, &m)?;
+            }
+        }
+
+        for log in discrepancy_logs {
+            let status = log
+                .resolution_status
+                .as_deref()
+                .unwrap_or("chưa xử lý")
+                .to_string();
+            tx.execute(
+                "INSERT INTO discrepancy_logs
+                   (session_id, reconcile_date, item_id, item_name, diff_qty, reason_type,
+                    paired_item_id, note, resolution_status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    session_id,
+                    reconcile_date,
+                    norm_code(&log.item_id),
+                    log.item_name,
+                    log.diff_qty,
+                    log.reason_type,
+                    log.paired_item_id.as_deref().map(norm_code),
+                    log.note,
+                    status,
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(session_id)
+    }
+
+    pub fn get_latest_finalized_before(
+        &self,
+        reconcile_date: &str,
+    ) -> Result<Option<SessionDetail>, DbError> {
+        let id: Option<i64> = {
+            let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+            conn.query_row(
+                "SELECT id FROM reconciliation_sessions
+                 WHERE status = 'FINALIZED' AND reconcile_date < ?1
+                 ORDER BY reconcile_date DESC, id DESC LIMIT 1",
+                params![reconcile_date],
+                |row| row.get(0),
+            )
+            .optional()?
+        };
+        match id {
+            Some(sid) => Ok(Some(self.get_session_detail(sid)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_finalized_sessions(&self) -> Result<Vec<SessionSummary>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, reconcile_date, store_name, source_mode, source_workbook_path, source_sheet_name,
+                    output_excel_path, total_items, matched_count, discrepancy_count, status, created_at
+             FROM reconciliation_sessions
+             WHERE status = 'FINALIZED'
+             ORDER BY reconcile_date DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let mode_s: String = row.get(3)?;
+            Ok(SessionSummary {
+                id: row.get(0)?,
+                reconcile_date: row.get(1)?,
+                store_name: row.get(2)?,
+                source_mode: source_mode_from_str(&mode_s),
+                source_workbook_path: row.get(4)?,
+                source_sheet_name: row.get(5)?,
+                output_excel_path: row.get(6)?,
+                total_items: row.get::<_, i64>(7)? as usize,
+                matched_count: row.get::<_, i64>(8)? as usize,
+                discrepancy_count: row.get::<_, i64>(9)? as usize,
+                status: row.get(10)?,
+                created_at: row.get(11)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn get_session_detail(&self, session_id: i64) -> Result<SessionDetail, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let summary = conn
+            .query_row(
+                "SELECT id, reconcile_date, store_name, source_mode, source_workbook_path, source_sheet_name,
+                        output_excel_path, total_items, matched_count, discrepancy_count, status, created_at
+                 FROM reconciliation_sessions WHERE id = ?1",
+                params![session_id],
+                |row| {
+                    let mode_s: String = row.get(3)?;
+                    Ok(SessionSummary {
+                        id: row.get(0)?,
+                        reconcile_date: row.get(1)?,
+                        store_name: row.get(2)?,
+                        source_mode: source_mode_from_str(&mode_s),
+                        source_workbook_path: row.get(4)?,
+                        source_sheet_name: row.get(5)?,
+                        output_excel_path: row.get(6)?,
+                        total_items: row.get::<_, i64>(7)? as usize,
+                        matched_count: row.get::<_, i64>(8)? as usize,
+                        discrepancy_count: row.get::<_, i64>(9)? as usize,
+                        status: row.get(10)?,
+                        created_at: row.get(11)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| DbError::NotFound(format!("Phiên #{session_id}")))?;
+
+        let latest_date: Option<String> = conn
+            .query_row(
+                "SELECT MAX(reconcile_date) FROM reconciliation_sessions WHERE status = 'FINALIZED'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let is_latest_finalized = latest_date.as_deref() == Some(summary.reconcile_date.as_str());
+
+        let mut line_stmt = conn.prepare(
+            "SELECT item_id, item_name, unit_id, product_group, excel_row_index,
+                    prev_stock_raw, prev_stock_final, nhap_raw, nhap_final, ban_raw, ban_final,
+                    xuat_huy_raw, xuat_huy_final, closing_raw, closing_final, diff,
+                    has_zero_price_rows, sales_line_count, unit_price, alias_breakdown_json,
+                    overridden_fields_json, override_reason
+             FROM reconciliation_lines WHERE session_id = ?1 ORDER BY sort_order ASC, id ASC",
+        )?;
+        let lines = line_stmt
+            .query_map(params![session_id], |row| {
+                let alias_j: Option<String> = row.get(19)?;
+                let ov_j: Option<String> = row.get(20)?;
+                Ok(ReconciliationRow {
+                    item_id: row.get(0)?,
+                    item_name: row.get(1)?,
+                    unit_id: row.get(2)?,
+                    product_group: row.get(3)?,
+                    excel_row_index: row.get(4)?,
+                    is_new_master_item: false,
+                    prev_stock_raw: row.get(5)?,
+                    prev_stock_final: row.get(6)?,
+                    nhap_raw: row.get(7)?,
+                    nhap_final: row.get(8)?,
+                    ban_raw: row.get(9)?,
+                    ban_final: row.get(10)?,
+                    xuat_huy_raw: row.get(11)?,
+                    xuat_huy_final: row.get(12)?,
+                    closing_raw: row.get(13)?,
+                    closing_final: row.get(14)?,
+                    diff: row.get(15)?,
+                    has_zero_price_rows: row.get::<_, i64>(16)? != 0,
+                    sales_line_count: row.get::<_, i64>(17)? as usize,
+                    unit_price: row.get(18)?,
+                    alias_breakdown: alias_j
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default(),
+                    overridden_fields: ov_j
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default(),
+                    override_reason: row.get(21)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut log_stmt = conn.prepare(
+            "SELECT id, session_id, reconcile_date, item_id, item_name, diff_qty,
+                    reason_type, paired_item_id, note, resolution_status, created_at
+             FROM discrepancy_logs WHERE session_id = ?1 ORDER BY id ASC",
+        )?;
+        let discrepancy_logs = log_stmt
+            .query_map(params![session_id], |row| {
+                Ok(DiscrepancyLogRecord {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    reconcile_date: row.get(2)?,
+                    item_id: row.get(3)?,
+                    item_name: row.get(4)?,
+                    diff_qty: row.get(5)?,
+                    reason_type: row.get(6)?,
+                    paired_item_id: row.get(7)?,
+                    note: row.get(8)?,
+                    resolution_status: row.get(9)?,
+                    created_at: row.get(10)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(SessionDetail {
+            summary,
+            lines,
+            discrepancy_logs,
+            is_latest_finalized,
+        })
+    }
+
+    pub fn reopen_finalized_as_draft(&self, reconcile_date: &str) -> Result<DraftPayload, DbError> {
+        let finalized_id: i64 = {
+            let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+            conn.query_row(
+                "SELECT id FROM reconciliation_sessions WHERE reconcile_date = ?1 AND status = 'FINALIZED'",
+                params![reconcile_date],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| DbError::NotFound(format!("Phiên đã chốt ngày {reconcile_date}")))?
+        };
+        let detail = self.get_session_detail(finalized_id)?;
+
+        let mut notes = std::collections::HashMap::new();
+        for log in &detail.discrepancy_logs {
+            notes.insert(
+                log.item_id.clone(),
+                DiscrepancyLogInput {
+                    item_id: log.item_id.clone(),
+                    item_name: log.item_name.clone(),
+                    diff_qty: log.diff_qty,
+                    reason_type: log.reason_type.clone(),
+                    paired_item_id: log.paired_item_id.clone(),
+                    note: log.note.clone(),
+                    resolution_status: Some(log.resolution_status.clone()),
+                },
+            );
+        }
+
+        let mut overrides = std::collections::HashMap::new();
+        for line in &detail.lines {
+            if !line.overridden_fields.is_empty() {
+                overrides.insert(
+                    line.item_id.clone(),
+                    crate::models::OverrideInput {
+                        prev_stock: line
+                            .overridden_fields
+                            .contains(&"prevStock".to_string())
+                            .then_some(line.prev_stock_final),
+                        nhap: line
+                            .overridden_fields
+                            .contains(&"nhap".to_string())
+                            .then_some(line.nhap_final),
+                        ban: line
+                            .overridden_fields
+                            .contains(&"ban".to_string())
+                            .then_some(line.ban_final),
+                        xuat_huy: line
+                            .overridden_fields
+                            .contains(&"xuatHuy".to_string())
+                            .then_some(line.xuat_huy_final),
+                        closing_stock: line
+                            .overridden_fields
+                            .contains(&"closingStock".to_string())
+                            .then_some(line.closing_final),
+                        reason: line.override_reason.clone(),
+                    },
+                );
+            }
+        }
+
+        let result = crate::models::ReconciliationResult {
+            reconcile_date: detail.summary.reconcile_date.clone(),
+            source_mode: detail.summary.source_mode,
+            summary: crate::models::ReconciliationSummary {
+                total_items: detail.summary.total_items,
+                matched_count: detail.summary.matched_count,
+                discrepancy_count: detail.summary.discrepancy_count,
+                missing_count: detail.lines.iter().filter(|l| l.diff > 1e-6).count(),
+                surplus_count: detail.lines.iter().filter(|l| l.diff < -1e-6).count(),
+                overridden_count: detail
+                    .lines
+                    .iter()
+                    .filter(|l| !l.overridden_fields.is_empty())
+                    .count(),
+                warning_count: 0,
+                excluded_count: 0,
+                prev_source_date: None,
+                date_gap_warning: None,
+            },
+            rows: detail.lines,
+            warnings: Vec::new(),
+            pair_suggestions: Vec::new(),
+            excluded_items: Vec::new(),
+        };
+
+        let draft = DraftPayload {
+            reconcile_date: detail.summary.reconcile_date,
+            store_name: detail.summary.store_name,
+            source_mode: detail.summary.source_mode,
+            master_workbook_path: detail.summary.source_workbook_path,
+            master_sheet_name: detail.summary.source_sheet_name,
+            prev_block_start_col: None,
+            nhap_paths: Vec::new(),
+            sales_path: None,
+            sales_sheet_name: None,
+            xuat_paths: Vec::new(),
+            kiemke_path: None,
+            overrides,
+            discrepancy_notes: notes,
+            added_master_items: Vec::new(),
+            result: Some(result),
+            updated_at: None,
+        };
+        self.save_draft_session(&draft)?;
+        Ok(draft)
+    }
+
+    pub fn count_sessions_for_date(&self, reconcile_date: &str, status: &str) -> Result<i64, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM reconciliation_sessions WHERE reconcile_date = ?1 AND status = ?2",
+            params![reconcile_date, status],
+            |row| row.get(0),
+        )?;
+        Ok(n)
+    }
+
+    pub fn count_discrepancy_logs_for_date(&self, reconcile_date: &str) -> Result<i64, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM discrepancy_logs WHERE reconcile_date = ?1",
+            params![reconcile_date],
+            |row| row.get(0),
+        )?;
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_row(code: &str, name: &str, diff: f64) -> ReconciliationRow {
+        ReconciliationRow {
+            item_id: code.to_string(),
+            item_name: name.to_string(),
+            unit_id: "CAI".to_string(),
+            product_group: "BREAD".to_string(),
+            excel_row_index: Some(5),
+            is_new_master_item: false,
+            prev_stock_raw: 1.0,
+            prev_stock_final: 1.0,
+            nhap_raw: 2.0,
+            nhap_final: 2.0,
+            ban_raw: 1.0,
+            ban_final: 1.0,
+            xuat_huy_raw: 0.0,
+            xuat_huy_final: 0.0,
+            closing_raw: 2.0 - diff,
+            closing_final: 2.0 - diff,
+            diff,
+            has_zero_price_rows: false,
+            sales_line_count: 1,
+            unit_price: Some(35000.0),
+            alias_breakdown: Vec::new(),
+            overridden_fields: Vec::new(),
+            override_reason: None,
+        }
+    }
+
+    #[test]
+    fn test_schema_seeds_default_alias_and_exclusions() {
+        let db = Database::open_in_memory().unwrap();
+        let aliases = db.list_sku_aliases().unwrap();
+        assert!(aliases
+            .iter()
+            .any(|a| a.source_code == "VN102159" && a.target_item_id == "VN201074"));
+
+        let rules = db.list_exclusion_rules(true).unwrap();
+        let has_rule = |t: ExclusionRuleType, pat: &str| {
+            rules
+                .iter()
+                .any(|r| r.rule_type == t && r.pattern.eq_ignore_ascii_case(pat))
+        };
+        assert!(has_rule(ExclusionRuleType::NameContains, "(CK)"));
+        assert!(has_rule(ExclusionRuleType::NameContains, "(B2B)"));
+        for prefix in ["MY5", "VN200", "VN6", "VN7", "VN8", "P0"] {
+            assert!(
+                has_rule(ExclusionRuleType::CodePrefix, prefix),
+                "missing CODE_PREFIX {prefix}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_partial_unique_index_allows_finalized_and_draft_same_date() {
+        let db = Database::open_in_memory().unwrap();
+        let lines = vec![sample_row("VN101346", "FRESH CREAM CASTELLA CAKE", 1.0)];
+        let logs = vec![DiscrepancyLogInput {
+            item_id: "VN101346".to_string(),
+            item_name: "FRESH CREAM CASTELLA CAKE".to_string(),
+            diff_qty: 1.0,
+            reason_type: "Hủy sót".to_string(),
+            paired_item_id: None,
+            note: "Kiểm tra lại".to_string(),
+            resolution_status: Some("chưa xử lý".to_string()),
+        }];
+
+        db.finalize_session_atomic(
+            "2026-12-28",
+            "PARIS BAGUETTE - Sky Garden",
+            SourceMode::Excel,
+            Some("test.xlsx"),
+            Some("THÁNG 12"),
+            Some("out.xlsx"),
+            &lines,
+            &logs,
+            true,
+        )
+        .unwrap();
+
+        // Reopening must succeed concurrently with FINALIZED on the same date
+        let draft = db.reopen_finalized_as_draft("2026-12-28").unwrap();
+        assert_eq!(draft.reconcile_date, "2026-12-28");
+        assert_eq!(db.count_sessions_for_date("2026-12-28", "FINALIZED").unwrap(), 1);
+        assert_eq!(db.count_sessions_for_date("2026-12-28", "DRAFT").unwrap(), 1);
+
+        // Atomic re-finalize replaces both old FINALIZED & DRAFT without duplicating logs
+        db.finalize_session_atomic(
+            "2026-12-28",
+            "PARIS BAGUETTE - Sky Garden",
+            SourceMode::Excel,
+            Some("test.xlsx"),
+            Some("THÁNG 12"),
+            Some("out2.xlsx"),
+            &lines,
+            &logs,
+            true,
+        )
+        .unwrap();
+        assert_eq!(db.count_sessions_for_date("2026-12-28", "FINALIZED").unwrap(), 1);
+        assert_eq!(db.count_sessions_for_date("2026-12-28", "DRAFT").unwrap(), 0);
+        assert_eq!(db.count_discrepancy_logs_for_date("2026-12-28").unwrap(), 1);
+    }
+
+    #[test]
+    fn test_get_latest_finalized_before_handles_date_gap() {
+        let db = Database::open_in_memory().unwrap();
+        let lines = vec![sample_row("VN101694", "BRIOCHE BREAD", 0.0)];
+        db.finalize_session_atomic(
+            "2026-12-26",
+            "PARIS BAGUETTE - Sky Garden",
+            SourceMode::Sqlite,
+            None,
+            None,
+            None,
+            &lines,
+            &[],
+            true,
+        )
+        .unwrap();
+
+        let prev = db.get_latest_finalized_before("2026-12-28").unwrap();
+        assert!(prev.is_some());
+        assert_eq!(prev.unwrap().summary.reconcile_date, "2026-12-26");
+    }
+
+    #[test]
+    fn test_upsert_master_normalizes_item_id_upper_trim() {
+        let db = Database::open_in_memory().unwrap();
+        let item = MasterItem {
+            id: None,
+            item_id: " vn102378 ".to_string(),
+            item_name: "HONEY GRILL CHICKEN MACARONI".to_string(),
+            unit_id: "phan".to_string(),
+            product_group: "BRUNCH".to_string(),
+            sort_order: 1,
+            is_active: true,
+            updated_at: None,
+        };
+        let saved = db.upsert_master_item(&item).unwrap();
+        assert_eq!(saved.item_id, "VN102378");
+        assert_eq!(saved.unit_id, "PHAN");
+        let list = db.list_master_items(true).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].item_id, "VN102378");
+    }
+}
