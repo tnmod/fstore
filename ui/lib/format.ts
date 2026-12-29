@@ -91,6 +91,7 @@ export function sourceShortLabel(source: string): string {
 }
 
 export const DISCREPANCY_REASON_OPTIONS = [
+  "Chưa rõ lý do",
   "Bấm nhầm mã",
   "Hủy sót",
   "Nhập thiếu / dư",

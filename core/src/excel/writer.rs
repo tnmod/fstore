@@ -135,6 +135,26 @@ fn set_solid_fill(ws: &mut Worksheet, coord: (u32, u32), argb: &str) {
     fill.foreground_color_mut().set_argb_str(argb);
 }
 
+fn clear_fill(ws: &mut Worksheet, coord: (u32, u32)) {
+    let fill = ws.style_mut(coord).fill_mut().pattern_fill_mut();
+    fill.set_pattern_type(PatternValues::None);
+}
+
+fn same_path_ci(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        p.canonicalize()
+            .unwrap_or_else(|_| p.to_path_buf())
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
+}
+
+fn col_letters_of_cell(cell_ref: &str) -> &str {
+    cell_ref.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
 fn set_center(ws: &mut Worksheet, coord: (u32, u32)) {
     let align = ws.style_mut(coord).alignment_mut();
     align.set_horizontal(HorizontalAlignmentValues::Center);
@@ -223,7 +243,7 @@ pub fn preserve_external_links(src_xlsx: &Path, out_xlsx: &Path) -> Result<(), E
     }
 
     let tmp_path = out_xlsx.with_extension("fstore_tmp.xlsx");
-    {
+    let result: Result<(), ExcelWriteError> = (|| {
         let out_file = File::open(out_xlsx).map_err(|e| map_write_io_error(out_xlsx, &e))?;
         let mut out_in = ZipArchive::new(out_file)
             .map_err(|e| ExcelWriteError::ReadFailed(e.to_string()))?;
@@ -270,6 +290,7 @@ pub fn preserve_external_links(src_xlsx: &Path, out_xlsx: &Path) -> Result<(), E
             detail: e.to_string(),
         };
 
+        let mut written_names = std::collections::HashSet::new();
         for i in 0..out_in.len() {
             let mut entry = out_in.by_index(i).map_err(write_err)?;
             let name = entry.name().to_string();
@@ -278,6 +299,7 @@ pub fn preserve_external_links(src_xlsx: &Path, out_xlsx: &Path) -> Result<(), E
             entry
                 .read_to_end(&mut data)
                 .map_err(|e| map_write_io_error(out_xlsx, &e))?;
+            written_names.insert(name.clone());
 
             if name == "xl/_rels/workbook.xml.rels" {
                 let mut xml = String::from_utf8(data).unwrap_or_default();
@@ -342,15 +364,27 @@ pub fn preserve_external_links(src_xlsx: &Path, out_xlsx: &Path) -> Result<(), E
 
         let def_opts = SimpleFileOptions::default();
         for (name, data) in ext_files {
+            if written_names.contains(&name) {
+                continue;
+            }
             out_writer.start_file(&name, def_opts).map_err(write_err)?;
             out_writer
                 .write_all(&data)
                 .map_err(|e| map_write_io_error(out_xlsx, &e))?;
         }
         out_writer.finish().map_err(write_err)?;
+        Ok(())
+    })();
+
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
     }
 
-    std::fs::rename(&tmp_path, out_xlsx).map_err(|e| map_write_io_error(out_xlsx, &e))?;
+    if let Err(e) = std::fs::rename(&tmp_path, out_xlsx) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(map_write_io_error(out_xlsx, &e));
+    }
     Ok(())
 }
 
@@ -435,7 +469,8 @@ fn write_row_values(ws: &mut Worksheet, start_col: u32, row_idx: u32, row: &Reco
     let formula = format!("{c1}{row_idx}+{c2}{row_idx}-{c3}{row_idx}-{c4}{row_idx}-{c5}{row_idx}");
     ws.cell_mut((start_col + 5, row_idx)).set_formula(formula);
 
-    // Highlight overridden cells in soft readable orange #F4B084 (ARGB FFF4B084)
+    // Highlight overridden cells in soft readable orange #F4B084 (ARGB FFF4B084);
+    // explicitly reset fill when overwriting a cell that is no longer overridden.
     let ov_map = [
         ("prevStock", start_col),
         ("nhap", start_col + 1),
@@ -446,14 +481,18 @@ fn write_row_values(ws: &mut Worksheet, start_col: u32, row_idx: u32, row: &Reco
     for (field, col) in ov_map {
         if row.overridden_fields.iter().any(|f| f == field) {
             set_solid_fill(ws, (col, row_idx), ARGB_OVERRIDE_ORANGE);
+        } else {
+            clear_fill(ws, (col, row_idx));
         }
     }
 
-    // Highlight discrepancy cell
+    // Highlight discrepancy cell; reset fill when diff == 0
     if row.diff > 1e-6 {
         set_solid_fill(ws, (start_col + 5, row_idx), ARGB_MISSING_RED);
     } else if row.diff < -1e-6 {
         set_solid_fill(ws, (start_col + 5, row_idx), ARGB_SURPLUS_YELLOW);
+    } else {
+        clear_fill(ws, (start_col + 5, row_idx));
     }
 }
 
@@ -467,11 +506,12 @@ fn write_note_lech_flat(
     let date_disp = rec_date.format("%d/%m/%Y").to_string();
     let discrepancies: Vec<&ReconciliationRow> =
         rows.iter().filter(|r| r.diff.abs() > 1e-6).collect();
-    if discrepancies.is_empty() {
+    let sheet_exists = book.sheet_by_name(note_sheet_name).is_ok();
+    if discrepancies.is_empty() && !sheet_exists {
         return 0;
     }
 
-    if book.sheet_by_name(note_sheet_name).is_err() {
+    if !sheet_exists {
         let ws = book.new_sheet(note_sheet_name).expect("create note sheet");
         ws.cell_mut((1, 1)).set_value("BẢNG LỆCH SỐ DAILY");
         ws.add_merge_cells("A1:E1");
@@ -495,9 +535,12 @@ fn write_note_lech_flat(
     let mut is_merged_col_a = std::collections::HashSet::new();
     for m in ws.merge_cells() {
         let rng = m.range();
-        if rng.contains("A") {
-            let parts: Vec<&str> = rng.split(':').collect();
-            if parts.len() == 2 {
+        let parts: Vec<&str> = rng.split(':').collect();
+        if parts.len() == 2 {
+            let c1 = col_letters_of_cell(parts[0]);
+            let c2 = col_letters_of_cell(parts[1]);
+            // Exact check for column A (avoid false hits on AA, AB, GA, GB, ...)
+            if c1 == "A" || c2 == "A" {
                 let r1: u32 = parts[0].chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
                 let r2: u32 = parts[1].chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
                 for rr in r1..=r2 {
@@ -513,8 +556,13 @@ fn write_note_lech_flat(
                 for col in 1..=5 {
                     ws.cell_mut((col, r)).set_value("");
                 }
+                clear_fill(ws, (3, r));
             }
         }
+    }
+
+    if discrepancies.is_empty() {
+        return 0;
     }
 
     // Find last non-empty row in A:E only
@@ -573,7 +621,7 @@ pub fn export_mode_a_append(req: &ModeAExportRequest) -> Result<ExportResult, Ex
         .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
         .unwrap_or_else(|| rec_date - Duration::days(1));
 
-    if !req.allow_overwrite_source && req.source_path == req.output_path {
+    if !req.allow_overwrite_source && same_path_ci(&req.source_path, &req.output_path) {
         return Err(ExcelWriteError::RefuseOverwriteSource(
             req.source_path.display().to_string(),
         ));
@@ -586,11 +634,6 @@ pub fn export_mode_a_append(req: &ModeAExportRequest) -> Result<ExportResult, Ex
     // Verify output parent exists and is writable (catch locked destination early)
     if let Some(parent) = req.output_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| map_write_io_error(&req.output_path, &e))?;
-    }
-    if req.output_path.exists() {
-        if let Err(err) = std::fs::OpenOptions::new().write(true).open(&req.output_path) {
-            return Err(map_write_io_error(&req.output_path, &err));
-        }
     }
     if req.output_path.exists() {
         if let Err(err) = std::fs::OpenOptions::new().write(true).open(&req.output_path) {

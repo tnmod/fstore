@@ -305,6 +305,38 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         "NHIỆM VỤ HỆ THỐNG"
     );
 
+    // 7b. Re-exporting when all discrepancies are fixed MUST clear stale NOTE LỆCH rows for that date
+    let out_note_3 =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/dec28_note_test_3.xlsx");
+    let r3 = export_mode_a_append(&ModeAExportRequest {
+        source_path: out_note_2.clone(),
+        output_path: out_note_3.clone(),
+        sheet_name: "THÁNG 12".to_string(),
+        reconcile_date: "2026-12-28".to_string(),
+        prev_date_label: Some("2026-12-27".to_string()),
+        existing_date_policy: ExistingDatePolicy::Overwrite,
+        write_note_lech: true,
+        allow_overwrite_source: false,
+        rows: core_final.rows.clone(),
+        discrepancy_logs: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(r3.note_rows_written, 0);
+    let mut wb_n3: Xlsx<_> = open_workbook(&out_note_3).unwrap();
+    let note_rng3 = wb_n3.worksheet_range("NOTE LỆCH THÁNG 12").unwrap();
+    let stale_dec28 = (0..note_rng3.height())
+        .filter(|&ri| {
+            note_rng3
+                .get_value((ri as u32, 0))
+                .map(|d| d.to_string().trim() == "28/12/2026")
+                .unwrap_or(false)
+        })
+        .count();
+    assert_eq!(
+        stale_dec28, 0,
+        "Expected stale 28/12 NOTE LỆCH rows to be cleared when all diffs become 0"
+    );
+
     // 8. Mode B clean export
     let out_b = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/dec28_mode_b_out.xlsx");
     let res_b = export_mode_b_clean(&ModeBExportRequest {

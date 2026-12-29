@@ -101,10 +101,14 @@ impl Database {
 
     pub fn upsert_master_item(&self, item: &MasterItem) -> Result<MasterItem, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
-        Self::upsert_master_tx(&conn, item)
+        Self::upsert_master_tx(&conn, item, false)
     }
 
-    fn upsert_master_tx(conn: &Connection, item: &MasterItem) -> Result<MasterItem, DbError> {
+    fn upsert_master_tx(
+        conn: &Connection,
+        item: &MasterItem,
+        preserve_is_active: bool,
+    ) -> Result<MasterItem, DbError> {
         let code = norm_code(&item.item_id);
         let name = item.item_name.trim().to_string();
         let unit = if item.unit_id.trim().is_empty() {
@@ -117,7 +121,16 @@ impl Database {
         } else {
             item.product_group.trim().to_uppercase()
         };
-        conn.execute(
+        let sql = if preserve_is_active {
+            "INSERT INTO master_items (item_id, item_name, unit_id, product_group, sort_order, is_active, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'))
+             ON CONFLICT(item_id) DO UPDATE SET
+               item_name = excluded.item_name,
+               unit_id = excluded.unit_id,
+               product_group = excluded.product_group,
+               sort_order = excluded.sort_order,
+               updated_at = datetime('now')"
+        } else {
             "INSERT INTO master_items (item_id, item_name, unit_id, product_group, sort_order, is_active, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'))
              ON CONFLICT(item_id) DO UPDATE SET
@@ -126,7 +139,10 @@ impl Database {
                product_group = excluded.product_group,
                sort_order = excluded.sort_order,
                is_active = excluded.is_active,
-               updated_at = datetime('now')",
+               updated_at = datetime('now')"
+        };
+        conn.execute(
+            sql,
             params![code, name, unit, group, item.sort_order, i64::from(item.is_active)],
         )?;
         let out = conn.query_row(
@@ -153,7 +169,7 @@ impl Database {
         let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let tx = conn.transaction()?;
         for item in items {
-            Self::upsert_master_tx(&tx, item)?;
+            Self::upsert_master_tx(&tx, item, true)?;
         }
         tx.commit()?;
         Ok(items.len())
@@ -456,7 +472,7 @@ impl Database {
                     is_active: true,
                     updated_at: None,
                 };
-                Self::upsert_master_tx(&tx, &m)?;
+                Self::upsert_master_tx(&tx, &m, !line.is_new_master_item)?;
             }
         }
 
@@ -930,5 +946,34 @@ mod tests {
         let list = db.list_master_items(true).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].item_id, "VN102378");
+    }
+
+    #[test]
+    fn test_bulk_upsert_preserves_deactivated_master_item() {
+        let db = Database::open_in_memory().unwrap();
+        let item = MasterItem {
+            id: None,
+            item_id: "VN100999".to_string(),
+            item_name: "OLD SEASONAL BREAD".to_string(),
+            unit_id: "CAI".to_string(),
+            product_group: "BREAD".to_string(),
+            sort_order: 1,
+            is_active: false,
+            updated_at: None,
+        };
+        db.upsert_master_item(&item).unwrap();
+
+        let from_excel = MasterItem {
+            is_active: true,
+            ..item.clone()
+        };
+        db.bulk_upsert_master_items(&[from_excel]).unwrap();
+
+        let all = db.list_master_items(false).unwrap();
+        let found = all.iter().find(|m| m.item_id == "VN100999").unwrap();
+        assert!(
+            !found.is_active,
+            "Excel sync must not reactivate a deactivated Master item"
+        );
     }
 }

@@ -222,7 +222,7 @@ export function DiscrepancyTab() {
                       </TableCell>
                       <TableCell>
                         <Select
-                          value={note?.reasonType ?? "Khác"}
+                          value={note?.reasonType ?? "Chưa rõ lý do"}
                           onValueChange={(val) =>
                             upsertDiscrepancyNote(row.itemId, {
                               reasonType: val,

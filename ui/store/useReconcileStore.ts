@@ -41,10 +41,27 @@ function computeRowDiff(row: ReconciliationRow): number {
   );
 }
 
+function tokenSimilarityClient(a: string, b: string): number {
+  const norm = (s: string) =>
+    s
+      .toUpperCase()
+      .replace(/\(CK\)|\(B2B\)|\(HC\)|\bSEMI\b|\(\d+\)/g, " ")
+      .replace(/[^A-Z0-9]+/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+  const ta = new Set(norm(a));
+  const tb = new Set(norm(b));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter++;
+  return (2 * inter) / (ta.size + tb.size);
+}
+
 function computePairsClient(rows: ReconciliationRow[]): MiskeyPairSuggestion[] {
   const pos = rows.filter((r) => r.diff > 1e-6);
   const neg = rows.filter((r) => r.diff < -1e-6);
-  const suggestions: MiskeyPairSuggestion[] = [];
+  const allPairs: MiskeyPairSuggestion[] = [];
 
   for (const p of pos) {
     for (const n of neg) {
@@ -53,45 +70,57 @@ function computePairsClient(rows: ReconciliationRow[]): MiskeyPairSuggestion[] {
         p.productGroup === n.productGroup &&
         p.productGroup !== "OTHER";
       const exactOffset = Math.abs(p.diff + n.diff) < 1e-6;
-      const sameUnit = p.unitId.toUpperCase() === n.unitId.toUpperCase();
-
       if (!exactOffset && !sameGroup) continue;
 
-      let score = 0;
+      const sim = tokenSimilarityClient(p.itemName, n.itemName);
+      const samePrice =
+        p.unitPrice != null &&
+        n.unitPrice != null &&
+        p.unitPrice > 0 &&
+        Math.abs(p.unitPrice - n.unitPrice) < 1;
+
+      let score = exactOffset ? 40 : 10;
       const hints: string[] = [];
       if (exactOffset) {
-        score += 60;
-        hints.push(`Đối xứng chính xác (+${round6(p.diff)} / ${round6(n.diff)})`);
-      } else {
-        const ratio =
-          Math.min(Math.abs(p.diff), Math.abs(n.diff)) /
-          Math.max(Math.abs(p.diff), Math.abs(n.diff));
-        score += Math.round(ratio * 25);
+        hints.push(`lệch đối xứng +${round6(p.diff)}/${round6(n.diff)}`);
       }
       if (sameGroup) {
-        score += 30;
-        hints.push(`Cùng nhóm ${p.productGroup}`);
+        score += 50;
+        hints.push(`cùng nhóm ${p.productGroup}`);
       }
-      if (sameUnit) score += 10;
+      score += sim * 30;
+      if (samePrice) {
+        score += 20;
+        hints.push("đồng giá POS");
+      }
 
-      if (score >= 45) {
-        suggestions.push({
-          posItemId: p.itemId,
-          posItemName: p.itemName,
-          posDiff: p.diff,
-          negItemId: n.itemId,
-          negItemName: n.itemName,
-          negDiff: n.diff,
-          productGroup: sameGroup ? p.productGroup : "KHÁC",
-          score,
-          reasonHint: hints.join(" · "),
-          isExactOffset: exactOffset,
-        });
-      }
+      allPairs.push({
+        posItemId: p.itemId,
+        posItemName: p.itemName,
+        posDiff: p.diff,
+        negItemId: n.itemId,
+        negItemName: n.itemName,
+        negDiff: n.diff,
+        productGroup: sameGroup
+          ? p.productGroup
+          : `${p.productGroup} ↔ ${n.productGroup}`,
+        score: Math.round(score * 10) / 10,
+        reasonHint: hints.join(" • "),
+        isExactOffset: exactOffset,
+      });
     }
   }
 
-  suggestions.sort((a, b) => b.score - a.score);
+  allPairs.sort((a, b) => b.score - a.score);
+  const usedPos = new Set<string>();
+  const usedNeg = new Set<string>();
+  const suggestions: MiskeyPairSuggestion[] = [];
+  for (const pair of allPairs) {
+    if (usedPos.has(pair.posItemId) || usedNeg.has(pair.negItemId)) continue;
+    usedPos.add(pair.posItemId);
+    usedNeg.add(pair.negItemId);
+    suggestions.push(pair);
+  }
   return suggestions;
 }
 
@@ -597,6 +626,8 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       addedMasterItems: [],
       result: null,
       lastExportResult: null,
+      isSavingDraft: false,
+      draftSavedAt: null,
       hasDraftBanner: false,
       error: null,
     });
@@ -664,7 +695,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       itemId,
       itemName: patch.itemName ?? existing?.itemName ?? row?.itemName ?? "",
       diffQty: patch.diffQty ?? existing?.diffQty ?? row?.diff ?? 0,
-      reasonType: patch.reasonType ?? existing?.reasonType ?? "Khác",
+      reasonType: patch.reasonType ?? existing?.reasonType ?? "Chưa rõ lý do",
       pairedItemId:
         patch.pairedItemId !== undefined
           ? patch.pairedItemId
@@ -702,7 +733,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
           reasonType: "Bấm nhầm mã",
           pairedItemId: negItemId,
           note: baseNote,
-          resolutionStatus: "đã ghép cặp",
+          resolutionStatus: "chưa xử lý",
         },
         [negItemId]: {
           itemId: negItemId,
@@ -711,7 +742,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
           reasonType: "Bấm nhầm mã",
           pairedItemId: posItemId,
           note: baseNote,
-          resolutionStatus: "đã ghép cặp",
+          resolutionStatus: "chưa xử lý",
         },
       },
     });

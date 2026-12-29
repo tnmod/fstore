@@ -461,6 +461,17 @@ pub fn scan_day_blocks(range: &Range<Data>) -> Vec<DayBlockInfo> {
     let mut blocks: Vec<DayBlockInfo> = Vec::new();
     let mut date_counts: HashMap<String, usize> = HashMap::new();
 
+    // Infer fallback year from any valid Excel serial/ISO date on row 2 before falling back to current year
+    let mut fallback_year = chrono::Local::now().year();
+    let mut scan_c: usize = 9;
+    while scan_c + 5 < width {
+        if let Some(d) = parse_date_cell(range.get((1, scan_c + 1)), None) {
+            fallback_year = d.year();
+            break;
+        }
+        scan_c += 6;
+    }
+
     let mut c: usize = 9; // Column J (0-indexed)
     while c + 5 < width {
         let h1 = norm_header(&cell_to_string(range.get((2, c)))); // Row 3
@@ -472,9 +483,9 @@ pub fn scan_day_blocks(range: &Range<Data>) -> Vec<DayBlockInfo> {
         }
 
         // Priority 1: Row 2, 2nd column of block (K2, Q2, ..., FW2)
-        let row2_date = parse_date_cell(range.get((1, c + 1)), Some(2026));
+        let row2_date = parse_date_cell(range.get((1, c + 1)), Some(fallback_year));
         // Priority 2: Row 1, 1st column of block fallback
-        let parsed_date = row2_date.or_else(|| parse_date_cell(range.get((0, c)), Some(2026)));
+        let parsed_date = row2_date.or_else(|| parse_date_cell(range.get((0, c)), Some(fallback_year)));
         let prev_date = parse_date_cell(range.get((1, c)), parsed_date.map(|d| d.year()))
             .map(|d| d.format("%Y-%m-%d").to_string());
 

@@ -97,7 +97,7 @@ export function Step3Export() {
         itemId: r.itemId,
         itemName: r.itemName,
         diffQty: r.diff,
-        reasonType: existing?.reasonType ?? "Khác",
+        reasonType: existing?.reasonType ?? "Chưa rõ lý do",
         pairedItemId: existing?.pairedItemId ?? null,
         note: existing?.note ?? "",
         resolutionStatus: existing?.resolutionStatus ?? "chưa xử lý",
