@@ -66,18 +66,22 @@ export function ExclusionRulesTab() {
 
   return (
     <div className="space-y-4">
-      <Alert className="border-emerald-200 bg-emerald-50/70">
-        <ShieldCheck className="text-emerald-700" />
-        <AlertTitle className="text-emerald-950 text-xs font-semibold">
-          Nguyên tắc ưu tiên an toàn: Left Join luôn chạy TRƯỚC lọc loại trừ
+      <Alert variant="success">
+        <ShieldCheck />
+        <AlertTitle>
+          Nguyên tắc ưu tiên: Left Join luôn chạy TRƯỚC lọc loại trừ
         </AlertTitle>
-        <AlertDescription className="text-xs text-emerald-900">
-          Quy tắc <code>NAME_CONTAINS = "(CK)"</code> giúp chặn các nguyên liệu
-          bán thành phẩm mang tiền tố <code>VN201...</code> (như{" "}
-          <code>VN201070</code>, <code>VN201115</code>) gây cảnh báo V3 giả. Vì
-          Left Join theo Master List chạy trước nên các bánh chuẩn như{" "}
-          <code>VN201074</code> và <code>VN201075</code> vẫn được giữ nguyên
-          100%.
+        <AlertDescription>
+          <span>
+            Quy tắc <code className="font-mono">NAME_CONTAINS = "(CK)"</code>{" "}
+            chặn các nguyên liệu mang tiền tố{" "}
+            <code className="font-mono">VN201...</code> (như{" "}
+            <code className="font-mono">VN201070</code>,{" "}
+            <code className="font-mono">VN201115</code>) gây cảnh báo V3 giả. Vì
+            Left Join theo Master List chạy trước nên{" "}
+            <code className="font-mono">VN201074</code> và{" "}
+            <code className="font-mono">VN201075</code> vẫn được giữ nguyên.
+          </span>
         </AlertDescription>
       </Alert>
 
@@ -92,32 +96,35 @@ export function ExclusionRulesTab() {
           <CardTitle className="text-sm">
             Quy tắc loại trừ tự động ({exclusionRules.length} quy tắc)
           </CardTitle>
-          <CardDescription className="text-xs">
+          <CardDescription>
             Tự động bỏ qua nguyên vật liệu, đồ uống, hàng B2B, bán thành phẩm
             (CK) không thuộc danh sách đối chiếu bánh.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-lg border bg-muted/30">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-xl border border-border bg-muted/35">
             <Select
               value={ruleType}
               onValueChange={(v) => setRuleType(v as ExclusionRuleType)}
             >
-              <SelectTrigger size="sm" className="sm:col-span-4 h-8 text-xs bg-white w-full">
+              <SelectTrigger
+                size="sm"
+                className="sm:col-span-4 h-8 text-xs bg-background w-full"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(
-                  Object.keys(RULE_TYPE_LABELS) as ExclusionRuleType[]
-                ).map((k) => (
-                  <SelectItem key={k} value={k}>
-                    {RULE_TYPE_LABELS[k]}
-                  </SelectItem>
-                ))}
+                {(Object.keys(RULE_TYPE_LABELS) as ExclusionRuleType[]).map(
+                  (k) => (
+                    <SelectItem key={k} value={k}>
+                      {RULE_TYPE_LABELS[k]}
+                    </SelectItem>
+                  ),
+                )}
               </SelectContent>
             </Select>
             <Input
-              className="sm:col-span-6 h-8 text-xs bg-white"
+              className="sm:col-span-6 h-8 text-xs bg-background"
               placeholder="Mẫu khớp (VD: VN200, (CK), BEVERAGE...)"
               value={pattern}
               onChange={(e) => setPattern(e.target.value)}
@@ -128,21 +135,19 @@ export function ExclusionRulesTab() {
               disabled={!pattern.trim()}
               onClick={() => void handleAdd()}
             >
-              <Plus />
+              <Plus className="size-3.5" />
               Thêm quy tắc
             </Button>
           </div>
 
-          <div className="rounded-lg border overflow-hidden">
-            <Table>
-              <TableHeader className="bg-slate-100">
-                <TableRow>
-                  <TableHead className="w-16 text-center text-xs">
-                    Bật
-                  </TableHead>
-                  <TableHead className="w-52 text-xs">Loại quy tắc</TableHead>
-                  <TableHead className="text-xs">Giá trị khớp</TableHead>
-                  <TableHead className="w-16 text-right text-xs">Xóa</TableHead>
+          <div className="rounded-xl border border-border/80 overflow-hidden">
+            <Table ariaLabel="Quy tắc loại trừ tự động">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-16 text-center">Bật</TableHead>
+                  <TableHead className="w-52">Loại quy tắc</TableHead>
+                  <TableHead>Giá trị khớp</TableHead>
+                  <TableHead className="w-16 text-right">Xóa</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -169,7 +174,8 @@ export function ExclusionRulesTab() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-7 text-muted-foreground hover:text-red-700"
+                          className="size-7 text-muted-foreground hover:text-destructive"
+                          aria-label={`Xóa quy tắc ${r.pattern}`}
                           onClick={() => void deleteRule(r.id!)}
                         >
                           <Trash2 className="size-3.5" />

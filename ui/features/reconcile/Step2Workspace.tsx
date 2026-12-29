@@ -10,19 +10,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DiscrepancyTab } from "@/features/reconcile/DiscrepancyTab";
 import { ReconcileTable } from "@/features/reconcile/ReconcileTable";
 import { WarningsTab } from "@/features/reconcile/WarningsTab";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
 
-type FilterMode = "all" | "diff" | "overridden" | "warning";
+type FilterMode = "all" | "diff" | "missing" | "surplus" | "overridden" | "warning";
 
 export function Step2Workspace() {
   const result = useReconcileStore((s) => s.result);
@@ -46,6 +41,8 @@ export function Step2Workspace() {
     const q = query.trim().toLowerCase();
     return result.rows.filter((r) => {
       if (filterMode === "diff" && Math.abs(r.diff) <= 1e-6) return false;
+      if (filterMode === "missing" && r.diff <= 1e-6) return false;
+      if (filterMode === "surplus" && r.diff >= -1e-6) return false;
       if (filterMode === "overridden" && r.overriddenFields.length === 0)
         return false;
       if (filterMode === "warning" && !warningItemIds.has(r.itemId))
@@ -74,62 +71,117 @@ export function Step2Workspace() {
     }, 2800);
   };
 
+  const kpiCards = [
+    {
+      key: "all",
+      label: "Tổng SKU",
+      value: summary.totalItems,
+      accent: "border-t-primary",
+      valueCls: "text-foreground",
+      active: tab === "table" && filterMode === "all",
+      onClick: () => {
+        setTab("table");
+        setFilterMode("all");
+      },
+    },
+    {
+      key: "matched",
+      label: "Khớp (= 0)",
+      value: summary.matchedCount,
+      accent: "border-t-emerald-500",
+      valueCls: "text-emerald-700 dark:text-emerald-400",
+      active: false,
+      onClick: () => {
+        setTab("table");
+        setFilterMode("all");
+      },
+    },
+    {
+      key: "missing",
+      label: "Thiếu (> 0)",
+      value: summary.missingCount,
+      accent: "border-t-[#dc2626] dark:border-t-[#ef4444]",
+      valueCls: "text-red-600 dark:text-red-400",
+      active: tab === "table" && filterMode === "missing",
+      onClick: () => {
+        setTab("table");
+        setFilterMode(filterMode === "missing" ? "all" : "missing");
+      },
+    },
+    {
+      key: "surplus",
+      label: "Dư (< 0)",
+      value: summary.surplusCount,
+      accent: "border-t-amber-400",
+      valueCls: "text-amber-700 dark:text-yellow-300",
+      active: tab === "table" && filterMode === "surplus",
+      onClick: () => {
+        setTab("table");
+        setFilterMode(filterMode === "surplus" ? "all" : "surplus");
+      },
+    },
+    {
+      key: "overridden",
+      label: "Đã sửa tay",
+      value: summary.overriddenCount,
+      accent: "border-t-[#d68149]",
+      valueCls: "text-orange-700 dark:text-[#f4b084]",
+      active: tab === "table" && filterMode === "overridden",
+      onClick: () => {
+        setTab("table");
+        setFilterMode(filterMode === "overridden" ? "all" : "overridden");
+      },
+    },
+    {
+      key: "warnings",
+      label: `Cảnh báo · Lọc ${summary.excludedCount}`,
+      value: summary.warningCount,
+      accent: "border-t-sky-500",
+      valueCls:
+        summary.warningCount > 0
+          ? "text-sky-700 dark:text-sky-400"
+          : "text-foreground",
+      active: tab === "warnings",
+      onClick: () => setTab("warnings"),
+    },
+  ];
+
   return (
-    <div className="space-y-4 max-w-[1400px] mx-auto">
+    <div className="space-y-4 max-w-[1440px] mx-auto">
       {summary.dateGapWarning ? (
         <Alert variant="warning">
           <AlertTriangle />
-          <AlertTitle>Cảnh báo khoảng cách ngày nối tiếp</AlertTitle>
+          <AlertTitle>Lưu ý nguồn tồn đầu kỳ</AlertTitle>
           <AlertDescription>{summary.dateGapWarning}</AlertDescription>
         </Alert>
       ) : null}
 
-      {/* KPI Summary Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        <div className="rounded-lg border bg-card px-3 py-2.5">
-          <div className="text-[11px] text-muted-foreground">Tổng SKU Master</div>
-          <div className="text-xl font-bold tabular-nums">
-            {summary.totalItems}
-          </div>
-        </div>
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5">
-          <div className="text-[11px] text-emerald-800">Khớp (= 0)</div>
-          <div className="text-xl font-bold text-emerald-700 tabular-nums">
-            {summary.matchedCount}
-          </div>
-        </div>
-        <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2.5">
-          <div className="text-[11px] text-red-800">Thiếu hàng (&gt; 0)</div>
-          <div className="text-xl font-bold text-red-700 tabular-nums">
-            {summary.missingCount}
-          </div>
-        </div>
-        <div className="rounded-lg border border-amber-300 bg-yellow-50/90 px-3 py-2.5">
-          <div className="text-[11px] text-amber-900">Dư hàng (&lt; 0)</div>
-          <div className="text-xl font-bold text-amber-900 tabular-nums">
-            {summary.surplusCount}
-          </div>
-        </div>
-        <div className="rounded-lg border border-[#d68149] bg-[#F4B084]/35 px-3 py-2.5">
-          <div className="text-[11px] text-slate-900">Đã sửa tay</div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums">
-            {summary.overriddenCount}
-          </div>
-        </div>
-        <div className="rounded-lg border bg-card px-3 py-2.5">
-          <div className="text-[11px] text-muted-foreground">
-            Cảnh báo / Đã lọc
-          </div>
-          <div className="text-xl font-bold tabular-nums">
-            <span className={cn(summary.warningCount > 0 && "text-amber-700")}>
-              {summary.warningCount}
-            </span>
-            <span className="text-xs font-normal text-muted-foreground">
-              {" "}
-              / {summary.excludedCount}
-            </span>
-          </div>
-        </div>
+      {/* Interactive KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        {kpiCards.map((k) => (
+          <button
+            key={k.key}
+            type="button"
+            onClick={k.onClick}
+            className={cn(
+              "text-left rounded-xl border border-border/80 border-t-[3px] bg-card px-3.5 py-2.5 shadow-xs transition-all hover:bg-accent/50",
+              k.accent,
+              k.active && "ring-2 ring-ring/45 bg-accent/40",
+            )}
+          >
+            <div className="text-[11px] text-muted-foreground font-medium truncate">
+              {k.label}
+            </div>
+            <div
+              className={cn(
+                "text-2xl font-bold tracking-tight tabular-nums leading-tight mt-0.5",
+                k.valueCls,
+              )}
+            >
+              {k.value}
+            </div>
+          </button>
+        ))}
       </div>
 
       {/* Main Workspace Tabs */}
@@ -145,7 +197,7 @@ export function Step2Workspace() {
             <TabsTrigger value="discrepancy">
               Lệch ≠ 0
               {summary.discrepancyCount > 0 ? (
-                <Badge className="ml-1 bg-red-600 text-white h-4 px-1.5 text-[10px] tabular-nums">
+                <Badge className="ml-1 bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] h-4.5 min-w-4.5 px-1 text-[10px] tabular-nums rounded-full">
                   {summary.discrepancyCount}
                 </Badge>
               ) : null}
@@ -153,7 +205,7 @@ export function Step2Workspace() {
             <TabsTrigger value="warnings">
               Cảnh báo V1–V3
               {summary.warningCount > 0 ? (
-                <Badge className="ml-1 bg-amber-600 text-white h-4 px-1.5 text-[10px] tabular-nums">
+                <Badge className="ml-1 bg-brand-gold text-white h-4.5 min-w-4.5 px-1 text-[10px] tabular-nums rounded-full">
                   {summary.warningCount}
                 </Badge>
               ) : null}
@@ -162,22 +214,22 @@ export function Step2Workspace() {
 
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setStep(1)}>
-              <ArrowLeft />
-              Quay lại nhập file
+              <ArrowLeft className="size-3.5" />
+              Nhập lại file
             </Button>
             <Button
               size="sm"
-              className="bg-amber-600 hover:bg-amber-700 text-white"
+              className="bg-brand-gold hover:opacity-90 text-white font-medium"
               onClick={() => setStep(3)}
             >
               Chốt &amp; Xuất Excel
-              <ArrowRight />
+              <ArrowRight className="size-3.5" />
             </Button>
           </div>
         </div>
 
-        <TabsContent value="table" className="space-y-3 mt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <TabsContent value="table" className="space-y-2.5 mt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-1.5 flex-wrap">
               {(
                 [
@@ -199,30 +251,32 @@ export function Step2Workspace() {
               ))}
             </div>
 
-            <div className="relative w-64">
-              <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tìm mã hoặc tên bánh..."
-                className="h-8 pl-8 text-xs bg-white"
-              />
-            </div>
-          </div>
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="hidden xl:flex items-center gap-3 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2.5 rounded-sm bg-[var(--diff-missing-bg)] inline-block" />
+                  Thiếu (&gt;0)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2.5 rounded-sm bg-[var(--diff-surplus-bg)] border border-[var(--diff-surplus-border)] inline-block" />
+                  Dư (&lt;0)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2.5 rounded-sm bg-[var(--override-bg)] border border-[var(--override-border)] inline-block" />
+                  Sửa tay
+                </span>
+              </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              <span className="size-3 rounded-sm bg-[#FF0000] inline-block" />
-              Thiếu (&gt; 0)
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="size-3 rounded-sm bg-[#FFFF00] border border-amber-400 inline-block" />
-              Dư (&lt; 0)
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="size-3 rounded-sm bg-[#F4B084] border border-[#d68149] inline-block" />
-              Ô đã sửa tay (giữ nguyên số gốc khi rê chuột)
-            </span>
+              <div className="relative w-64">
+                <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Tìm mã hoặc tên bánh..."
+                  className="h-8 pl-8 text-xs bg-card"
+                />
+              </div>
+            </div>
           </div>
 
           <ReconcileTable

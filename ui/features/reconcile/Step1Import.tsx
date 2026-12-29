@@ -5,12 +5,17 @@ import {
   AlertTriangle,
   CalendarDays,
   CheckCircle2,
+  ClipboardList,
   Database,
   FileSpreadsheet,
   FolderOpen,
   Loader2,
+  PackageCheck,
+  PackagePlus,
   Play,
   Plus,
+  ReceiptText,
+  Sparkles,
   Trash2,
   UploadCloud,
 } from "lucide-react";
@@ -33,19 +38,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  formatDateVn,
-  getFileName,
-  inputFileTypeLabel,
-} from "@/lib/format";
-import { pickExcelFiles } from "@/lib/tauri";
+import { SAMPLE_DEMO_PATHS } from "@/lib/devPreviewMock";
+import { formatDateVn, getFileName, inputFileTypeLabel } from "@/lib/format";
+import { isTauriRuntime, pickExcelFiles } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
 import type { InputFileType } from "@/types/fstore";
 
+const AUTO_DETECT_CHIPS = [
+  "Master tháng",
+  "Nhập kho",
+  "Bán POS",
+  "Xuất hủy",
+  "Kiểm kê",
+];
+
 export function Step1Import() {
   const [isDragging, setIsDragging] = useState(false);
+  const showDemoButton = import.meta.env.DEV && !isTauriRuntime();
 
   const reconcileDate = useReconcileStore((s) => s.reconcileDate);
   const setReconcileDate = useReconcileStore((s) => s.setReconcileDate);
@@ -84,7 +95,6 @@ export function Step1Import() {
 
   const masterItemsCount = useConfigStore((s) => s.masterItems.length);
 
-  // Tauri native drag-and-drop listener for unified multi-file drop zone
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let active = true;
@@ -113,7 +123,7 @@ export function Step1Import() {
           }
         });
       } catch {
-        // Running outside Tauri webview (browser dev mode)
+        // Browser dev mode without Tauri runtime
       }
     })();
 
@@ -128,6 +138,19 @@ export function Step1Import() {
     if (paths.length > 0) await ingestFiles(paths, null);
   };
 
+  const handleLoadDemo = async () => {
+    await ingestFiles(SAMPLE_DEMO_PATHS, null);
+    useReconcileStore.setState({
+      overrides: {
+        VN102416: {
+          nhap: 4,
+          closingStock: 3,
+          reason: "Lỗi BOM xuất kho 48,000 — nhập lại theo phiếu thực tế",
+        },
+      },
+    });
+  };
+
   const handleSlotPick = async (type: InputFileType, multiple = false) => {
     const paths = await pickExcelFiles(multiple);
     if (paths.length > 0) await ingestFiles(paths, type);
@@ -139,6 +162,19 @@ export function Step1Import() {
     if (d && d !== reconcileDate) return d;
     return null;
   };
+
+  const loadedCount =
+    (sourceMode === "sqlite"
+      ? masterItemsCount > 0
+        ? 1
+        : 0
+      : masterWorkbookPath
+        ? 1
+        : 0) +
+    (nhapPaths.length > 0 ? 1 : 0) +
+    (salesPath ? 1 : 0) +
+    (xuatPaths.length > 0 ? 1 : 0) +
+    (kiemkePath ? 1 : 0);
 
   const hasAnyDailyFile =
     nhapPaths.length > 0 ||
@@ -175,51 +211,70 @@ export function Step1Import() {
         </Alert>
       ) : null}
 
-      {/* Unified Multi-File Drag-and-Drop Zone */}
+      {/* Unified Multi-File Drop Zone Hero */}
       <div
         className={cn(
-          "rounded-xl border-2 border-dashed p-5 transition-all flex flex-col sm:flex-row items-center justify-between gap-4",
+          "rounded-2xl border-2 border-dashed p-4 transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-card shadow-xs",
           isDragging
-            ? "border-amber-500 bg-amber-50 ring-4 ring-amber-200/60"
-            : "border-slate-300 bg-card hover:border-amber-400",
+            ? "border-brand-gold bg-brand-gold-soft/60 ring-4 ring-brand-gold/20"
+            : "border-border hover:border-brand-gold/60",
         )}
       >
-        <div className="flex items-center gap-4">
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
           <div
             className={cn(
-              "size-12 rounded-xl flex items-center justify-center shrink-0",
+              "size-11 rounded-xl flex items-center justify-center shrink-0 transition-colors border",
               isDragging
-                ? "bg-amber-500 text-white"
-                : "bg-amber-100 text-amber-800",
+                ? "bg-brand-gold text-white border-brand-gold"
+                : "bg-brand-gold-soft text-brand-gold border-brand-gold/25",
             )}
           >
-            <UploadCloud className="size-6" />
+            <UploadCloud className="size-5.5" />
           </div>
-          <div>
-            <div className="font-semibold text-sm">
+          <div className="space-y-1 min-w-0">
+            <div className="font-semibold text-sm tracking-tight">
               Kéo thả tất cả file báo cáo ngày vào đây
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Hệ thống tự động đọc tiêu đề và phân loại vào 5 ô: Master tổng
-              tháng, Nhập kho, Bán hàng POS, Xuất hủy, Kiểm kê. Vẫn có thể chỉnh
-              từng ô bên dưới.
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Tự động đọc tiêu đề và xếp đúng vào 5 ô bên dưới.
             </p>
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {AUTO_DETECT_CHIPS.map((label) => (
+                <span
+                  key={label}
+                  className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/60 whitespace-nowrap"
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
 
-        <Button
-          variant="default"
-          onClick={handleDropZonePick}
-          disabled={isLoading}
-          className="shrink-0 bg-slate-900 hover:bg-slate-800"
-        >
-          {isLoading ? (
-            <Loader2 className="animate-spin" />
-          ) : (
-            <FolderOpen />
-          )}
-          Chọn nhiều file...
-        </Button>
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {showDemoButton ? (
+            <Button
+              variant="outline"
+              onClick={() => void handleLoadDemo()}
+              disabled={isLoading}
+              className="border-brand-gold/40 text-brand-gold-foreground hover:bg-brand-gold-soft/60"
+            >
+              <Sparkles className="size-4 text-brand-gold" />
+              Nạp dữ liệu mẫu 28/12
+            </Button>
+          ) : null}
+          <Button
+            onClick={() => void handleDropZonePick()}
+            disabled={isLoading}
+          >
+            {isLoading ? (
+              <Loader2 className="animate-spin" />
+            ) : (
+              <FolderOpen />
+            )}
+            Chọn nhiều file...
+          </Button>
+        </div>
       </div>
 
       {/* Unclassified files reassignment strip */}
@@ -233,14 +288,14 @@ export function Step1Import() {
             {unclassifiedFiles.map((f) => (
               <div
                 key={f.path}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-white px-3 py-2 w-full"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 dark:border-amber-800/60 bg-card px-3 py-2 w-full"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-slate-900 truncate">
+                  <div className="text-xs font-medium text-foreground truncate">
                     {f.fileName}
                   </div>
                   {f.warning ? (
-                    <div className="text-[11px] text-amber-800">
+                    <div className="text-[11px] text-amber-700 dark:text-amber-300">
                       {f.warning}
                     </div>
                   ) : null}
@@ -251,7 +306,7 @@ export function Step1Import() {
                       void assignUnclassifiedFile(f.path, val as InputFileType)
                     }
                   >
-                    <SelectTrigger size="sm" className="w-52 bg-white">
+                    <SelectTrigger size="sm" className="w-52 bg-background">
                       <SelectValue placeholder="Gán vào ô..." />
                     </SelectTrigger>
                     <SelectContent>
@@ -275,9 +330,9 @@ export function Step1Import() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="size-7 text-slate-500"
+                    className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => removeUnclassifiedFile(f.path)}
-                    title="Bỏ file này"
+                    aria-label="Bỏ file này"
                   >
                     <Trash2 className="size-3.5" />
                   </Button>
@@ -288,15 +343,15 @@ export function Step1Import() {
         </Alert>
       ) : null}
 
-      {/* Reconcile Date & Source Mode Row */}
+      {/* Reconcile Date & Source Mode + Master Slot */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <Card className="lg:col-span-4 py-4 gap-3">
           <CardHeader className="px-4 pb-0">
             <CardTitle className="text-sm flex items-center gap-2">
-              <CalendarDays className="size-4 text-amber-700" />
+              <CalendarDays className="size-4 text-brand-gold" />
               Ngày đối chiếu
             </CardTitle>
-            <CardDescription className="text-xs">
+            <CardDescription>
               Tự điền theo ngày nhận diện từ file báo cáo.
             </CardDescription>
           </CardHeader>
@@ -305,81 +360,92 @@ export function Step1Import() {
               type="date"
               value={reconcileDate}
               onChange={(e) => setReconcileDate(e.target.value)}
-              className="tabular-nums font-medium"
+              className="tabular-nums font-medium bg-background"
             />
             <div className="space-y-1.5">
               <div className="text-xs font-medium text-muted-foreground">
-                Nguồn Tồn trước &amp; Danh mục Master
+                Nguồn Tồn trước &amp; Master List
               </div>
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-lg">
+              <div className="grid grid-cols-2 gap-1 p-1 bg-muted rounded-lg border border-border/60">
                 <button
                   type="button"
                   onClick={() => setSourceMode("excel")}
                   className={cn(
-                    "px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-1.5",
+                    "px-2 py-1.5 rounded-md text-[11px] font-medium transition-all flex items-center justify-center gap-1 whitespace-nowrap",
                     sourceMode === "excel"
-                      ? "bg-background shadow-xs text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
+                      ? "bg-card shadow-xs text-foreground border border-border/70"
+                      : "text-muted-foreground hover:text-foreground border border-transparent",
                   )}
                 >
-                  <FileSpreadsheet className="size-3.5" />
+                  <FileSpreadsheet className="size-3.5 shrink-0" />
                   Excel tháng
                 </button>
                 <button
                   type="button"
                   onClick={() => setSourceMode("sqlite")}
                   className={cn(
-                    "px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-1.5",
+                    "px-2 py-1.5 rounded-md text-[11px] font-medium transition-all flex items-center justify-center gap-1 whitespace-nowrap",
                     sourceMode === "sqlite"
-                      ? "bg-background shadow-xs text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
+                      ? "bg-card shadow-xs text-foreground border border-border/70"
+                      : "text-muted-foreground hover:text-foreground border border-transparent",
                   )}
                 >
-                  <Database className="size-3.5" />
-                  SQLite liên tiếp
+                  <Database className="size-3.5 shrink-0" />
+                  SQLite
                 </button>
               </div>
             </div>
           </CardContent>
         </Card>
 
-        {/* Slot 1: Master Workbook / SQLite Source */}
+        {/* Slot 1: Master Workbook / SQLite */}
         <Card className="lg:col-span-8 py-4 gap-3">
           <CardHeader className="px-4 pb-0 flex flex-row items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="text-sm flex items-center gap-2">
-                <span className="size-5 rounded-full bg-slate-900 text-white text-[11px] flex items-center justify-center font-semibold">
-                  1
+                <span className="size-6 rounded-md bg-muted border border-border text-foreground flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="size-3.5 text-brand-gold" />
                 </span>
-                {sourceMode === "excel"
-                  ? "File Excel tổng tháng (Master & Tồn hôm trước)"
-                  : "Nguồn dữ liệu nối tiếp từ SQLite"}
+                <span className="truncate">
+                  {sourceMode === "excel"
+                    ? "Excel tổng tháng (Master & Tồn trước)"
+                    : "Nguồn dữ liệu nối tiếp từ SQLite"}
+                </span>
+                {(sourceMode === "excel"
+                  ? Boolean(masterWorkbookPath)
+                  : masterItemsCount > 0) ? (
+                  <span
+                    aria-label="Đã sẵn sàng"
+                    className="size-2 rounded-full bg-emerald-500 shrink-0"
+                  />
+                ) : null}
               </CardTitle>
-              <CardDescription className="text-xs mt-0.5">
+              <CardDescription className="mt-0.5">
                 {sourceMode === "excel"
-                  ? "Ưu tiên đọc ngày block từ Dòng 2 (cột thứ 2 của mỗi block 6 cột)."
-                  : "Tự động lấy Tồn cuối ngày của phiên đã chốt gần nhất trước ngày đối chiếu."}
+                  ? "Ưu tiên đọc ngày block từ Dòng 2 (cột thứ 2 của block 6 cột)."
+                  : "Tự động lấy Tồn cuối của phiên đã chốt gần nhất trước ngày đối chiếu."}
               </CardDescription>
             </div>
             {sourceMode === "excel" ? (
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-8 text-xs"
                   onClick={() => void handleSlotPick("masterWorkbook", false)}
                 >
-                  <FolderOpen />
+                  <FolderOpen className="size-3.5" />
                   {masterWorkbookPath ? "Đổi file" : "Chọn file"}
                 </Button>
                 {masterWorkbookPath ? (
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="size-8 text-muted-foreground"
+                    className="size-8 text-muted-foreground hover:text-destructive"
                     onClick={() => removeInputFile("master")}
-                    title="Gỡ file Master"
+                    aria-label="Gỡ file Master"
                   >
-                    <Trash2 className="size-4" />
+                    <Trash2 className="size-3.5" />
                   </Button>
                 ) : null}
               </div>
@@ -390,9 +456,9 @@ export function Step1Import() {
             {sourceMode === "excel" ? (
               masterWorkbookPath && masterPreview ? (
                 <>
-                  <div className="flex items-center justify-between gap-2 rounded-lg border bg-emerald-50/60 border-emerald-200 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <CheckCircle2 className="size-4 text-emerald-700 shrink-0" />
+                      <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       <span className="text-xs font-medium truncate">
                         {getFileName(masterWorkbookPath)}
                       </span>
@@ -403,26 +469,26 @@ export function Step1Import() {
                   </div>
 
                   {inspectedFiles[masterWorkbookPath]?.warning ? (
-                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                    <div className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/50 rounded-lg px-3 py-1.5">
                       {inspectedFiles[masterWorkbookPath].warning}
                     </div>
                   ) : null}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-muted-foreground">
+                      <label className="text-[11px] font-medium text-muted-foreground">
                         Sheet tháng nguồn
                       </label>
                       <Select
                         value={masterSheetName ?? masterPreview.selectedSheet}
                         onValueChange={(v) => void setMasterSheet(v)}
                       >
-                        <SelectTrigger className="w-full bg-white">
+                        <SelectTrigger className="w-full bg-background h-9 text-xs">
                           <SelectValue placeholder="Chọn sheet..." />
                         </SelectTrigger>
                         <SelectContent>
                           {masterPreview.sheets.map((sh) => (
-                            <SelectItem key={sh} value={sh}>
+                            <SelectItem key={sh} value={sh} className="text-xs">
                               {sh}
                             </SelectItem>
                           ))}
@@ -431,69 +497,74 @@ export function Step1Import() {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-muted-foreground">
+                      <label className="text-[11px] font-medium text-muted-foreground">
                         Block lấy Tồn cuối (làm Tồn trước)
                       </label>
                       <Select
                         value={prevBlockStartCol ? String(prevBlockStartCol) : ""}
                         onValueChange={(v) => setPrevBlockStartCol(Number(v))}
                       >
-                        <SelectTrigger className="w-full bg-white tabular-nums">
+                        <SelectTrigger className="w-full bg-background h-9 text-xs tabular-nums">
                           <SelectValue placeholder="Chọn block ngày..." />
                         </SelectTrigger>
                         <SelectContent className="max-h-64">
-                          {[...masterPreview.dayBlocks]
-                            .reverse()
-                            .map((blk) => (
-                              <SelectItem
-                                key={blk.startCol}
-                                value={String(blk.startCol)}
-                              >
-                                {blk.isDuplicateDate ? "⚠️ " : ""}
+                          {[...masterPreview.dayBlocks].reverse().map((blk) => (
+                            <SelectItem
+                              key={blk.startCol}
+                              value={String(blk.startCol)}
+                              className="text-xs"
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                {blk.isDuplicateDate ? (
+                                  <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                ) : null}
                                 {blk.label}
-                              </SelectItem>
-                            ))}
+                              </span>
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </div>
                   </div>
 
                   {masterPreview.trailingNoteColumns.length > 0 ? (
-                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                    <div className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/50 rounded-lg px-3 py-1.5">
                       Phát hiện cột ghi chú cuối bảng (
                       <strong>
                         {masterPreview.trailingNoteColumns.join(", ")}
                       </strong>
-                      ). Khi xuất Chế độ A, phần mềm sẽ bảo toàn nguyên vẹn cột
-                      này.
+                      ). Xuất Chế độ A sẽ bảo toàn nguyên vẹn cột này.
                     </div>
                   ) : null}
                 </>
               ) : (
-                <div className="rounded-lg border border-dashed bg-muted/30 px-4 py-6 text-center text-xs text-muted-foreground">
+                <div className="rounded-lg border border-dashed border-border bg-muted/35 px-4 py-6 text-center text-xs text-muted-foreground">
                   Chưa chọn file Excel tổng tháng (ví dụ:{" "}
-                  <code>PHIẾU CHÊNH LỆCH SP BÁN.xlsx</code>).
+                  <code className="font-mono text-[11px]">
+                    PHIẾU CHÊNH LỆCH SP BÁN.xlsx
+                  </code>
+                  ).
                 </div>
               )
             ) : (
-              <div className="rounded-lg border bg-muted/30 px-4 py-3 text-xs space-y-1">
+              <div className="rounded-lg border border-border bg-muted/35 px-4 py-3.5 text-xs space-y-1">
                 <div className="font-medium text-foreground">
-                  Danh mục Master trong SQLite hiện có:{" "}
-                  <span className="tabular-nums text-amber-800 font-semibold">
+                  Danh mục Master trong SQLite hiện có{" "}
+                  <span className="tabular-nums text-brand-gold font-bold">
                     {masterItemsCount}
                   </span>{" "}
                   sản phẩm
                 </div>
                 {masterItemsCount === 0 ? (
-                  <p className="text-red-700">
+                  <p className="text-destructive">
                     SQLite chưa có Master List. Hãy chạy 1 lần ở chế độ{" "}
-                    <strong>Excel tháng</strong> (hoặc vào mục Danh mục &amp;
-                    Quy tắc SKU để đồng bộ từ file Excel).
+                    <strong>Excel tháng</strong> hoặc vào Danh mục SKU để đồng
+                    bộ từ file Excel.
                   </p>
                 ) : (
                   <p className="text-muted-foreground">
-                    Nếu phiên chốt trước đó cách hơn 1 ngày, Bước 2 sẽ hiện cảnh
-                    báo kiểm tra ngày nguồn.
+                    Nếu phiên chốt trước đó cách hơn 1 ngày, Bước 2 sẽ hiển thị
+                    cảnh báo kiểm tra ngày nguồn.
                   </p>
                 )}
               </div>
@@ -502,35 +573,42 @@ export function Step1Import() {
         </Card>
       </div>
 
-      {/* 4 Daily Input Slots */}
+      {/* 2x2 Daily Report Slots (Restrained tonal aesthetic) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Slot 2: Nhập kho (multi-file) */}
+        {/* Nhập kho */}
         <Card className="py-4 gap-3">
           <CardHeader className="px-4 pb-0 flex flex-row items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="text-sm flex items-center gap-2">
-                <span className="size-5 rounded-full bg-blue-700 text-white text-[11px] flex items-center justify-center font-semibold">
-                  2
+                <span className="size-6 rounded-md bg-muted border border-border flex items-center justify-center shrink-0">
+                  <PackagePlus className="size-3.5 text-primary" />
                 </span>
-                Nhập kho (hỗ trợ nhiều file)
+                Nhập kho
+                <Badge variant="outline" className="text-[10px] h-4 px-1.5 font-normal">
+                  Nhiều file
+                </Badge>
+                {nhapPaths.length > 0 ? (
+                  <span className="size-2 rounded-full bg-emerald-500 shrink-0" />
+                ) : null}
               </CardTitle>
-              <CardDescription className="text-xs mt-0.5">
-                BAO_CAO_TONG_HOP_NHAP_KHO... — Tự động cộng dồn theo mã hàng.
+              <CardDescription className="mt-0.5">
+                Tự cộng dồn số lượng theo mã hàng từ mọi phiếu nhập.
               </CardDescription>
             </div>
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs shrink-0"
               onClick={() => void handleSlotPick("nhapKho", true)}
             >
-              <Plus />
-              Thêm file
+              <Plus className="size-3.5" />
+              Thêm
             </Button>
           </CardHeader>
           <CardContent className="px-4 space-y-2">
             {nhapPaths.length === 0 ? (
-              <div className="rounded-md border border-dashed py-3.5 text-center text-xs text-muted-foreground">
-                Chưa có file nhập kho (bỏ trống sẽ tính = 0)
+              <div className="rounded-lg border border-dashed border-border py-4 text-center text-xs text-muted-foreground bg-muted/25">
+                Chưa có file nhập kho (bỏ trống tính = 0)
               </div>
             ) : (
               nhapPaths.map((p) => {
@@ -539,13 +617,13 @@ export function Step1Import() {
                 return (
                   <div
                     key={p}
-                    className="rounded-md border bg-blue-50/40 border-blue-200 px-3 py-2 flex items-center justify-between gap-2"
+                    className="rounded-lg border border-border/80 bg-muted/35 px-3 py-2 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-medium truncate">
                         {getFileName(p)}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
                         {meta ? (
                           <span className="tabular-nums">
                             {meta.rowCount} dòng
@@ -554,7 +632,7 @@ export function Step1Import() {
                         {meta?.detectedDate ? (
                           <Badge
                             variant={mismatch ? "destructive" : "outline"}
-                            className="h-4 px-1 text-[10px] tabular-nums"
+                            className="h-4 px-1.5 text-[10px] tabular-nums"
                           >
                             {mismatch
                               ? `Lệch ngày: ${formatDateVn(mismatch)}`
@@ -563,7 +641,7 @@ export function Step1Import() {
                         ) : null}
                       </div>
                       {meta?.warning ? (
-                        <div className="text-[11px] text-amber-800 mt-0.5">
+                        <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
                           {meta.warning}
                         </div>
                       ) : null}
@@ -571,8 +649,9 @@ export function Step1Import() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-7 shrink-0"
+                      className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
                       onClick={() => removeInputFile("nhap", p)}
+                      aria-label="Xóa file nhập kho"
                     >
                       <Trash2 className="size-3.5" />
                     </Button>
@@ -583,43 +662,46 @@ export function Step1Import() {
           </CardContent>
         </Card>
 
-        {/* Slot 3: Bán hàng POS */}
+        {/* Bán hàng POS */}
         <Card className="py-4 gap-3">
           <CardHeader className="px-4 pb-0 flex flex-row items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="text-sm flex items-center gap-2">
-                <span className="size-5 rounded-full bg-emerald-700 text-white text-[11px] flex items-center justify-center font-semibold">
-                  3
+                <span className="size-6 rounded-md bg-muted border border-border flex items-center justify-center shrink-0">
+                  <ReceiptText className="size-3.5 text-primary" />
                 </span>
                 Bán hàng POS
+                {salesPath ? (
+                  <span className="size-2 rounded-full bg-emerald-500 shrink-0" />
+                ) : null}
               </CardTitle>
-              <CardDescription className="text-xs mt-0.5">
-                accounting_general_item — Tự nhận diện cột Giá bán (K/L) và
-                gộp cả dòng 0₫.
+              <CardDescription className="mt-0.5">
+                Tự dò cột Giá bán (K/L) và gộp đủ cả dòng 0₫.
               </CardDescription>
             </div>
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs shrink-0"
               onClick={() => void handleSlotPick("salesPos", false)}
             >
-              <FolderOpen />
+              <FolderOpen className="size-3.5" />
               {salesPath ? "Đổi" : "Chọn"}
             </Button>
           </CardHeader>
           <CardContent className="px-4 space-y-2">
             {!salesPath ? (
-              <div className="rounded-md border border-dashed py-3.5 text-center text-xs text-muted-foreground">
+              <div className="rounded-lg border border-dashed border-border py-4 text-center text-xs text-muted-foreground bg-muted/25">
                 Chưa có file bán hàng POS
               </div>
             ) : (
-              <div className="rounded-md border bg-emerald-50/40 border-emerald-200 px-3 py-2 space-y-2">
+              <div className="rounded-lg border border-border/80 bg-muted/35 px-3 py-2 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-medium truncate">
                       {getFileName(salesPath)}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
                       {salesMeta ? (
                         <span className="tabular-nums">
                           {salesMeta.rowCount} dòng
@@ -630,7 +712,7 @@ export function Step1Import() {
                           variant={
                             dateMismatch(salesPath) ? "destructive" : "outline"
                           }
-                          className="h-4 px-1 text-[10px] tabular-nums"
+                          className="h-4 px-1.5 text-[10px] tabular-nums"
                         >
                           {dateMismatch(salesPath)
                             ? `Lệch ngày: ${formatDateVn(dateMismatch(salesPath))}`
@@ -639,7 +721,7 @@ export function Step1Import() {
                       ) : null}
                     </div>
                     {salesMeta?.warning ? (
-                      <div className="text-[11px] text-amber-800 mt-0.5">
+                      <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
                         {salesMeta.warning}
                       </div>
                     ) : null}
@@ -647,15 +729,16 @@ export function Step1Import() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="size-7 shrink-0"
+                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
                     onClick={() => removeInputFile("sales")}
+                    aria-label="Xóa file bán hàng POS"
                   >
                     <Trash2 className="size-3.5" />
                   </Button>
                 </div>
 
                 {salesMeta && salesMeta.sheets.length > 1 ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 pt-0.5">
                     <span className="text-[11px] text-muted-foreground shrink-0">
                       Sheet:
                     </span>
@@ -663,7 +746,10 @@ export function Step1Import() {
                       value={salesSheetName ?? salesMeta.selectedSheet ?? ""}
                       onValueChange={setSalesSheetName}
                     >
-                      <SelectTrigger size="sm" className="h-7 bg-white text-xs flex-1">
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 bg-background text-xs flex-1"
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -681,34 +767,40 @@ export function Step1Import() {
           </CardContent>
         </Card>
 
-        {/* Slot 4: Xuất hủy / Xuất kho (multi-file) */}
+        {/* Xuất hủy / Xuất kho */}
         <Card className="py-4 gap-3">
           <CardHeader className="px-4 pb-0 flex flex-row items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="text-sm flex items-center gap-2">
-                <span className="size-5 rounded-full bg-orange-700 text-white text-[11px] flex items-center justify-center font-semibold">
-                  4
+                <span className="size-6 rounded-md bg-muted border border-border flex items-center justify-center shrink-0">
+                  <ClipboardList className="size-3.5 text-primary" />
                 </span>
-                Xuất hủy / Xuất kho (hỗ trợ nhiều file)
+                Xuất hủy / Xuất kho
+                <Badge variant="outline" className="text-[10px] h-4 px-1.5 font-normal">
+                  Nhiều file
+                </Badge>
+                {xuatPaths.length > 0 ? (
+                  <span className="size-2 rounded-full bg-emerald-500 shrink-0" />
+                ) : null}
               </CardTitle>
-              <CardDescription className="text-xs mt-0.5">
-                BAO_CAO_TONG_HOP_XUAT_KHO... — Tự động bắt cảnh báo số lượng
-                BOM bất thường.
+              <CardDescription className="mt-0.5">
+                Tự động cảnh báo số lượng bung BOM bất thường.
               </CardDescription>
             </div>
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs shrink-0"
               onClick={() => void handleSlotPick("xuatHuy", true)}
             >
-              <Plus />
-              Thêm file
+              <Plus className="size-3.5" />
+              Thêm
             </Button>
           </CardHeader>
           <CardContent className="px-4 space-y-2">
             {xuatPaths.length === 0 ? (
-              <div className="rounded-md border border-dashed py-3.5 text-center text-xs text-muted-foreground">
-                Chưa có file xuất hủy (bỏ trống sẽ tính = 0)
+              <div className="rounded-lg border border-dashed border-border py-4 text-center text-xs text-muted-foreground bg-muted/25">
+                Chưa có file xuất hủy (bỏ trống tính = 0)
               </div>
             ) : (
               xuatPaths.map((p) => {
@@ -717,13 +809,13 @@ export function Step1Import() {
                 return (
                   <div
                     key={p}
-                    className="rounded-md border bg-orange-50/40 border-orange-200 px-3 py-2 flex items-center justify-between gap-2"
+                    className="rounded-lg border border-border/80 bg-muted/35 px-3 py-2 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-medium truncate">
                         {getFileName(p)}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
                         {meta ? (
                           <span className="tabular-nums">
                             {meta.rowCount} dòng
@@ -732,7 +824,7 @@ export function Step1Import() {
                         {meta?.detectedDate ? (
                           <Badge
                             variant={mismatch ? "destructive" : "outline"}
-                            className="h-4 px-1 text-[10px] tabular-nums"
+                            className="h-4 px-1.5 text-[10px] tabular-nums"
                           >
                             {mismatch
                               ? `Lệch ngày: ${formatDateVn(mismatch)}`
@@ -741,7 +833,7 @@ export function Step1Import() {
                         ) : null}
                       </div>
                       {meta?.warning ? (
-                        <div className="text-[11px] text-amber-800 mt-0.5">
+                        <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
                           {meta.warning}
                         </div>
                       ) : null}
@@ -749,8 +841,9 @@ export function Step1Import() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-7 shrink-0"
+                      className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
                       onClick={() => removeInputFile("xuat", p)}
+                      aria-label="Xóa file xuất hủy"
                     >
                       <Trash2 className="size-3.5" />
                     </Button>
@@ -761,41 +854,45 @@ export function Step1Import() {
           </CardContent>
         </Card>
 
-        {/* Slot 5: Kiểm kê cuối ngày */}
+        {/* Kiểm kê cuối ngày */}
         <Card className="py-4 gap-3">
           <CardHeader className="px-4 pb-0 flex flex-row items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="text-sm flex items-center gap-2">
-                <span className="size-5 rounded-full bg-purple-700 text-white text-[11px] flex items-center justify-center font-semibold">
-                  5
+                <span className="size-6 rounded-md bg-muted border border-border flex items-center justify-center shrink-0">
+                  <PackageCheck className="size-3.5 text-primary" />
                 </span>
                 Kiểm kê cuối ngày
+                {kiemkePath ? (
+                  <span className="size-2 rounded-full bg-emerald-500 shrink-0" />
+                ) : null}
               </CardTitle>
-              <CardDescription className="text-xs mt-0.5">
-                FILE_NHAP_MAU_KIEM_KE_DAILY — Tự quét mã mới và dòng trùng.
+              <CardDescription className="mt-0.5">
+                Tự quét mã bánh mới và phát hiện dòng bị lặp.
               </CardDescription>
             </div>
             <Button
               size="sm"
               variant="outline"
+              className="h-8 text-xs shrink-0"
               onClick={() => void handleSlotPick("kiemKe", false)}
             >
-              <FolderOpen />
+              <FolderOpen className="size-3.5" />
               {kiemkePath ? "Đổi" : "Chọn"}
             </Button>
           </CardHeader>
           <CardContent className="px-4 space-y-2">
             {!kiemkePath ? (
-              <div className="rounded-md border border-dashed py-3.5 text-center text-xs text-muted-foreground">
+              <div className="rounded-lg border border-dashed border-border py-4 text-center text-xs text-muted-foreground bg-muted/25">
                 Chưa có file kiểm kê cuối ngày
               </div>
             ) : (
-              <div className="rounded-md border bg-purple-50/40 border-purple-200 px-3 py-2 flex items-center justify-between gap-2">
+              <div className="rounded-lg border border-border/80 bg-muted/35 px-3 py-2 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-medium truncate">
                     {getFileName(kiemkePath)}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-muted-foreground">
                     {inspectedFiles[kiemkePath] ? (
                       <span className="tabular-nums">
                         {inspectedFiles[kiemkePath].rowCount} dòng
@@ -806,7 +903,7 @@ export function Step1Import() {
                         variant={
                           dateMismatch(kiemkePath) ? "destructive" : "outline"
                         }
-                        className="h-4 px-1 text-[10px] tabular-nums"
+                        className="h-4 px-1.5 text-[10px] tabular-nums"
                       >
                         {dateMismatch(kiemkePath)
                           ? `Lệch ngày: ${formatDateVn(dateMismatch(kiemkePath))}`
@@ -817,7 +914,7 @@ export function Step1Import() {
                     ) : null}
                   </div>
                   {inspectedFiles[kiemkePath]?.warning ? (
-                    <div className="text-[11px] text-amber-800 mt-0.5">
+                    <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
                       {inspectedFiles[kiemkePath].warning}
                     </div>
                   ) : null}
@@ -825,8 +922,9 @@ export function Step1Import() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-7 shrink-0"
+                  className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
                   onClick={() => removeInputFile("kiemke")}
+                  aria-label="Xóa file kiểm kê"
                 >
                   <Trash2 className="size-3.5" />
                 </Button>
@@ -836,20 +934,19 @@ export function Step1Import() {
         </Card>
       </div>
 
-      {/* Run Action Footer */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border bg-card px-5 py-3.5">
-        <div className="text-xs text-muted-foreground">
+      {/* Action Footer (non-overlapping flow) */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-border/90 bg-card px-5 py-3 shadow-xs">
+        <div className="flex items-center gap-3 text-xs">
+          <Badge variant="outline" className="tabular-nums font-medium">
+            {loadedCount}/5 nguồn
+          </Badge>
           {canRun ? (
-            <span className="text-emerald-700 font-medium">
+            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
               Sẵn sàng đối chiếu cho ngày {formatDateVn(reconcileDate)}.
             </span>
           ) : (
-            <span>
-              Vui lòng chọn ít nhất 1 file báo cáo ngày và nguồn Master (
-              {sourceMode === "excel"
-                ? "file Excel tổng tháng + block ngày"
-                : "SQLite đã có Master List"}
-              ).
+            <span className="text-muted-foreground">
+              Chọn ít nhất 1 file báo cáo ngày và nguồn Master để bắt đầu.
             </span>
           )}
         </div>
@@ -857,13 +954,9 @@ export function Step1Import() {
           size="lg"
           disabled={!canRun}
           onClick={() => void runReconciliation()}
-          className="bg-amber-600 hover:bg-amber-700 text-white min-w-48"
+          className="bg-brand-gold hover:opacity-90 text-white min-w-48 h-10 font-semibold shadow-xs"
         >
-          {isLoading ? (
-            <Loader2 className="animate-spin" />
-          ) : (
-            <Play />
-          )}
+          {isLoading ? <Loader2 className="animate-spin" /> : <Play />}
           Chạy đối chiếu
         </Button>
       </div>

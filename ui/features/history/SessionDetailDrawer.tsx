@@ -18,7 +18,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Table,
   TableBody,
@@ -100,7 +99,7 @@ export function SessionDetailDrawer({
     <Dialog open={Boolean(detail)} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-4xl max-h-[88vh] flex flex-col">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle className="flex items-center gap-2 flex-wrap">
             Chi tiết phiên ngày {formatDateVn(summary.reconcileDate)}
             <Badge variant="secondary">
               {summary.sourceMode === "excel" ? "Excel tháng" : "SQLite"}
@@ -118,9 +117,11 @@ export function SessionDetailDrawer({
             <AlertTriangle />
             <AlertTitle>Cảnh báo chuỗi tồn kho liên tiếp</AlertTitle>
             <AlertDescription>
-              Đây <strong>không phải</strong> phiên chốt gần nhất. Nếu bạn mở
-              lại và sửa Tồn cuối ngày này, hãy kiểm tra lại Tồn trước của các
-              ngày sau đang dùng chế độ SQLite liên tiếp.
+              <span>
+                Đây <strong>không phải</strong> phiên chốt gần nhất. Nếu mở lại
+                và sửa Tồn cuối ngày này, hãy kiểm tra lại Tồn trước của các
+                ngày sau đang dùng chế độ SQLite.
+              </span>
             </AlertDescription>
           </Alert>
         ) : null}
@@ -133,22 +134,27 @@ export function SessionDetailDrawer({
 
         {infoMsg ? (
           <Alert variant="success">
-            <AlertDescription>{infoMsg}</AlertDescription>
+            <AlertDescription className="font-mono break-all">
+              {infoMsg}
+            </AlertDescription>
           </Alert>
         ) : null}
 
-        <ScrollArea className="flex-1 min-h-0 max-h-[50vh] border rounded-lg">
-          <Table>
-            <TableHeader className="bg-slate-100 sticky top-0">
-              <TableRow>
-                <TableHead className="text-xs w-28">Mã hàng</TableHead>
-                <TableHead className="text-xs">Tên sản phẩm</TableHead>
-                <TableHead className="text-xs text-right">Tồn trước</TableHead>
-                <TableHead className="text-xs text-right">Nhập</TableHead>
-                <TableHead className="text-xs text-right">Bán</TableHead>
-                <TableHead className="text-xs text-right">Xuất hủy</TableHead>
-                <TableHead className="text-xs text-right">Tồn cuối</TableHead>
-                <TableHead className="text-xs text-center">Lệch</TableHead>
+        <div className="flex-1 min-h-0 overflow-hidden rounded-xl border border-border/80 flex flex-col">
+          <Table
+            ariaLabel="Chi tiết các dòng sản phẩm trong phiên"
+            containerClassName="max-h-[48vh]"
+          >
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-28">Mã hàng</TableHead>
+                <TableHead>Tên sản phẩm</TableHead>
+                <TableHead className="text-right">Tồn trước</TableHead>
+                <TableHead className="text-right">Nhập</TableHead>
+                <TableHead className="text-right">Bán</TableHead>
+                <TableHead className="text-right">Xuất hủy</TableHead>
+                <TableHead className="text-right">Tồn cuối</TableHead>
+                <TableHead className="text-center">Lệch</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -156,7 +162,8 @@ export function SessionDetailDrawer({
                 <TableRow
                   key={r.itemId}
                   className={cn(
-                    r.overriddenFields.length > 0 && "bg-[#F4B084]/20",
+                    r.overriddenFields.length > 0 &&
+                      "bg-[var(--override-bg-soft)]",
                   )}
                 >
                   <TableCell className="font-mono text-xs font-semibold">
@@ -183,11 +190,13 @@ export function SessionDetailDrawer({
                   <TableCell className="text-center">
                     <span
                       className={cn(
-                        "inline-block min-w-10 px-1.5 py-0.5 rounded text-xs font-bold tabular-nums",
-                        r.diff > 1e-6 && "bg-[#FF0000] text-white",
+                        "inline-block min-w-10 px-1.5 py-0.5 rounded-md text-xs font-bold tabular-nums border",
+                        r.diff > 1e-6 &&
+                          "bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] border-transparent",
                         r.diff < -1e-6 &&
-                          "bg-[#FFFF00] text-slate-950 border border-amber-400",
-                        Math.abs(r.diff) <= 1e-6 && "text-emerald-700",
+                          "bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] border-[var(--diff-surplus-border)]",
+                        Math.abs(r.diff) <= 1e-6 &&
+                          "bg-[var(--diff-ok-bg)] text-[var(--diff-ok-fg)] border-[var(--diff-ok-border)]",
                       )}
                     >
                       {formatDiff(r.diff)}
@@ -199,18 +208,21 @@ export function SessionDetailDrawer({
           </Table>
 
           {discrepancyLogs.length > 0 ? (
-            <div className="p-3 border-t bg-muted/20 space-y-1.5">
+            <div className="p-3 border-t border-border bg-muted/35 space-y-1.5 shrink-0">
               <div className="text-xs font-semibold">
                 Ghi chú chênh lệch ({discrepancyLogs.length})
               </div>
               {discrepancyLogs.map((l) => (
-                <div key={l.id} className="text-xs flex flex-wrap gap-2">
+                <div
+                  key={l.id}
+                  className="text-xs flex flex-wrap items-center gap-2"
+                >
                   <span className="font-mono font-semibold">{l.itemId}</span>
                   <Badge variant="outline" className="text-[10px] h-4">
                     {l.reasonType}
                   </Badge>
                   {l.pairedItemId ? (
-                    <span className="text-muted-foreground">
+                    <span className="font-mono text-[11px] text-muted-foreground">
                       ↔ {l.pairedItemId}
                     </span>
                   ) : null}
@@ -219,7 +231,7 @@ export function SessionDetailDrawer({
               ))}
             </div>
           ) : null}
-        </ScrollArea>
+        </div>
 
         <DialogFooter className="flex-wrap gap-2 sm:justify-between">
           <div className="flex items-center gap-2">
@@ -231,7 +243,7 @@ export function SessionDetailDrawer({
                   void api.revealInExplorer(summary.outputExcelPath!)
                 }
               >
-                <FolderOpen />
+                <FolderOpen className="size-3.5" />
                 Mở file đã xuất
               </Button>
             ) : null}
@@ -241,17 +253,21 @@ export function SessionDetailDrawer({
               disabled={busy}
               onClick={() => void handleReexport()}
             >
-              <Download />
+              <Download className="size-3.5" />
               Xuất lại file sạch
             </Button>
           </div>
           <Button
             size="sm"
             disabled={busy}
-            className="bg-amber-600 hover:bg-amber-700 text-white"
+            className="bg-brand-gold hover:opacity-90 text-white"
             onClick={() => void handleReopen()}
           >
-            {busy ? <Loader2 className="animate-spin" /> : <Edit3 />}
+            {busy ? (
+              <Loader2 className="animate-spin" />
+            ) : (
+              <Edit3 className="size-3.5" />
+            )}
             Mở lại để sửa
           </Button>
         </DialogFooter>

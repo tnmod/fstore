@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Eye, FolderOpen, History, Loader2, RefreshCw } from "lucide-react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,12 +68,12 @@ export function SessionHistoryPage() {
         <CardHeader className="px-4 pb-0 flex flex-row items-center justify-between gap-2">
           <div>
             <CardTitle className="text-sm flex items-center gap-2">
-              <History className="size-4 text-amber-700" />
+              <History className="size-4 text-brand-gold" />
               Các phiên đối chiếu đã chốt ({sessions.length})
             </CardTitle>
-            <CardDescription className="text-xs">
-              Mỗi ngày chỉ có 1 phiên chốt chính thức (FINALIZED); bạn có thể mở
-              lại bất kỳ phiên nào dưới dạng bản nháp (DRAFT) để sửa.
+            <CardDescription>
+              Mỗi ngày chỉ có 1 phiên chốt chính thức (FINALIZED); mở lại bất kỳ
+              phiên nào dưới dạng bản nháp (DRAFT) để sửa.
             </CardDescription>
           </div>
           <Button
@@ -84,36 +85,30 @@ export function SessionHistoryPage() {
             {loading ? (
               <Loader2 className="animate-spin" />
             ) : (
-              <RefreshCw />
+              <RefreshCw className="size-3.5" />
             )}
             Tải lại
           </Button>
         </CardHeader>
 
-        <CardContent className="px-4">
+        <CardContent className="px-4 space-y-3">
           {error ? (
-            <div className="mb-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">
-              {error}
-            </div>
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
           ) : null}
 
-          <div className="rounded-lg border overflow-hidden">
-            <Table>
-              <TableHeader className="bg-slate-100">
-                <TableRow>
-                  <TableHead className="text-xs w-28">Ngày</TableHead>
-                  <TableHead className="text-xs w-28">Nguồn</TableHead>
-                  <TableHead className="text-xs text-center w-20">
-                    Tổng SKU
-                  </TableHead>
-                  <TableHead className="text-xs text-center w-20">
-                    Khớp
-                  </TableHead>
-                  <TableHead className="text-xs text-center w-20">
-                    Lệch ≠ 0
-                  </TableHead>
-                  <TableHead className="text-xs w-40">Chốt lúc</TableHead>
-                  <TableHead className="text-xs text-right">Thao tác</TableHead>
+          <div className="rounded-xl border border-border/80 overflow-hidden">
+            <Table ariaLabel="Lịch sử phiên đối chiếu">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-28">Ngày</TableHead>
+                  <TableHead className="w-28">Nguồn</TableHead>
+                  <TableHead className="text-center w-24">Tổng SKU</TableHead>
+                  <TableHead className="text-center w-20">Khớp</TableHead>
+                  <TableHead className="text-center w-24">Lệch ≠ 0</TableHead>
+                  <TableHead className="w-44">Chốt lúc</TableHead>
+                  <TableHead className="text-right">Thao tác</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -142,15 +137,15 @@ export function SessionHistoryPage() {
                       <TableCell className="text-xs text-center tabular-nums">
                         {s.totalItems}
                       </TableCell>
-                      <TableCell className="text-xs text-center text-emerald-700 font-semibold tabular-nums">
+                      <TableCell className="text-xs text-center text-emerald-700 dark:text-emerald-400 font-semibold tabular-nums">
                         {s.matchedCount}
                       </TableCell>
                       <TableCell className="text-center">
                         <Badge
                           className={
                             s.discrepancyCount > 0
-                              ? "bg-red-600 text-white tabular-nums"
-                              : "bg-emerald-100 text-emerald-800 tabular-nums"
+                              ? "bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] hover:bg-[var(--diff-missing-bg)] tabular-nums"
+                              : "bg-[var(--diff-ok-bg)] text-[var(--diff-ok-fg)] border border-[var(--diff-ok-border)] hover:bg-[var(--diff-ok-bg)] tabular-nums"
                           }
                         >
                           {s.discrepancyCount}
@@ -166,6 +161,7 @@ export function SessionHistoryPage() {
                             variant="ghost"
                             className="h-7 text-xs"
                             title="Mở thư mục file Excel"
+                            aria-label="Mở thư mục file Excel"
                             onClick={() =>
                               void api.revealInExplorer(s.outputExcelPath!)
                             }

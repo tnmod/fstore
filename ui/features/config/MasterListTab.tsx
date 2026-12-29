@@ -1,11 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  FileSpreadsheet,
-  Loader2,
-  Plus,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { FileSpreadsheet, Loader2, Plus, Search, Trash2 } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -115,7 +109,7 @@ export function MasterListTab() {
             <CardTitle className="text-sm">
               Danh mục sản phẩm chuẩn (Master List · {masterItems.length} mã)
             </CardTitle>
-            <CardDescription className="text-xs">
+            <CardDescription>
               Dùng làm gốc cho Left Join trước khi áp dụng mọi quy tắc loại trừ.
               Tự động đồng bộ khi chốt Chế độ A.
             </CardDescription>
@@ -129,72 +123,72 @@ export function MasterListTab() {
             {syncing ? (
               <Loader2 className="animate-spin" />
             ) : (
-              <FileSpreadsheet />
+              <FileSpreadsheet className="size-3.5 text-brand-gold" />
             )}
             Đồng bộ từ Excel tổng tháng
           </Button>
         </CardHeader>
 
         <CardContent className="px-4 space-y-3">
-          {/* Quick add bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-lg border bg-muted/30">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 p-3 rounded-xl border border-border bg-muted/35">
             <Input
-              className="sm:col-span-2 h-8 text-xs bg-white font-mono uppercase"
-              placeholder="Mã hàng (VD: VN102476)"
+              className="lg:col-span-2 h-8 text-xs bg-background font-mono uppercase"
+              placeholder="Mã: VN102476"
               value={itemId}
               onChange={(e) => setItemId(e.target.value)}
             />
             <Input
-              className="sm:col-span-5 h-8 text-xs bg-white"
+              className="lg:col-span-4 h-8 text-xs bg-background"
               placeholder="Tên sản phẩm chuẩn..."
               value={itemName}
               onChange={(e) => setItemName(e.target.value)}
             />
             <Input
-              className="sm:col-span-1 h-8 text-xs bg-white uppercase"
-              placeholder="ĐVT"
+              className="lg:col-span-2 h-8 text-xs bg-background uppercase"
+              placeholder="ĐVT (CAI)"
               value={unitId}
               onChange={(e) => setUnitId(e.target.value)}
             />
             <Input
-              className="sm:col-span-2 h-8 text-xs bg-white uppercase"
-              placeholder="Nhóm"
+              className="lg:col-span-2 h-8 text-xs bg-background uppercase"
+              placeholder="Nhóm hàng"
               value={productGroup}
               onChange={(e) => setProductGroup(e.target.value)}
             />
             <Button
               size="sm"
-              className="sm:col-span-2 h-8 text-xs"
+              className="sm:col-span-2 lg:col-span-2 h-8 text-xs whitespace-nowrap"
               disabled={!itemId.trim() || !itemName.trim()}
               onClick={() => void handleAdd()}
             >
-              <Plus />
-              Thêm / Cập nhật
+              <Plus className="size-3.5" />
+              Lưu mã
             </Button>
           </div>
 
           <div className="relative w-72">
             <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
             <Input
-              className="h-8 pl-8 text-xs bg-white"
+              className="h-8 pl-8 text-xs bg-background"
               placeholder="Tìm mã, tên hoặc nhóm..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
 
-          <div className="rounded-lg border overflow-hidden max-h-[50vh] overflow-y-auto">
-            <Table>
-              <TableHeader className="bg-slate-100 sticky top-0">
-                <TableRow>
-                  <TableHead className="w-16 text-center text-xs">
-                    Hoạt động
-                  </TableHead>
-                  <TableHead className="w-28 text-xs">Mã hàng</TableHead>
-                  <TableHead className="min-w-52 text-xs">Tên chuẩn</TableHead>
-                  <TableHead className="w-16 text-center text-xs">ĐVT</TableHead>
-                  <TableHead className="w-32 text-xs">Nhóm</TableHead>
-                  <TableHead className="w-16 text-right text-xs">Xóa</TableHead>
+          <div className="rounded-xl border border-border/80 overflow-hidden">
+            <Table
+              ariaLabel="Danh mục Master List"
+              containerClassName="max-h-[50vh]"
+            >
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-20 text-center">Hoạt động</TableHead>
+                  <TableHead className="w-28">Mã hàng</TableHead>
+                  <TableHead className="min-w-52">Tên chuẩn</TableHead>
+                  <TableHead className="w-16 text-center">ĐVT</TableHead>
+                  <TableHead className="w-36">Nhóm</TableHead>
+                  <TableHead className="w-16 text-right">Xóa</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -225,7 +219,7 @@ export function MasterListTab() {
                         {m.itemId}
                       </TableCell>
                       <TableCell className="text-xs">{m.itemName}</TableCell>
-                      <TableCell className="text-center text-xs">
+                      <TableCell className="text-center text-xs text-muted-foreground">
                         {m.unitId}
                       </TableCell>
                       <TableCell>
@@ -237,7 +231,8 @@ export function MasterListTab() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-7 text-muted-foreground hover:text-red-700"
+                          className="size-7 text-muted-foreground hover:text-destructive"
+                          aria-label={`Xóa ${m.itemId}`}
                           onClick={() => void deleteMasterItem(m.itemId)}
                         >
                           <Trash2 className="size-3.5" />

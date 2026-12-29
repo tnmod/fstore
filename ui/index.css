@@ -4,10 +4,14 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -23,59 +27,247 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-active-foreground: var(--sidebar-active-foreground);
+
+  --color-brand-gold: var(--brand-gold);
+  --color-brand-gold-soft: var(--brand-gold-soft);
+  --color-brand-gold-foreground: var(--brand-gold-foreground);
 }
 
+/* Artisanal Parisian Ops Studio — Complete Light & Dark OKLCH Tokens */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  color-scheme: light dark;
+  --radius: 0.65rem;
+
+  /* Light mode: crisp porcelain canvas + Parisian Navy + Brioche Gold */
+  --background: oklch(0.972 0.005 247);          /* #F6F7F9 */
+  --foreground: oklch(0.205 0.025 256);          /* deep navy slate */
+  --card: oklch(1 0 0);                          /* #FFFFFF */
+  --card-foreground: oklch(0.205 0.025 256);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --popover-foreground: oklch(0.205 0.025 256);
+
+  --primary: oklch(0.325 0.075 254);             /* Parisian Navy #1D3557 */
+  --primary-foreground: oklch(0.985 0.003 247);
+
+  --secondary: oklch(0.945 0.008 247);
+  --secondary-foreground: oklch(0.27 0.03 255);
+
+  --muted: oklch(0.948 0.007 247);
+  --muted-foreground: oklch(0.49 0.02 255);
+
+  --accent: oklch(0.935 0.015 247);
+  --accent-foreground: oklch(0.22 0.035 255);
+
+  --destructive: oklch(0.555 0.215 27);
+  --destructive-foreground: oklch(0.99 0 0);
+
+  --border: oklch(0.898 0.01 250);
+  --input: oklch(0.875 0.012 250);
+  --ring: oklch(0.50 0.095 254);
+
+  /* Tonal Sidebar — harmonious with Light mode (no harsh black wall) */
+  --sidebar: oklch(0.948 0.009 250);             /* #EEF0F5 */
+  --sidebar-foreground: oklch(0.24 0.028 256);
+  --sidebar-muted: oklch(0.50 0.022 256);
+  --sidebar-border: oklch(0.885 0.012 250);
+  --sidebar-active: oklch(1 0 0);
+  --sidebar-active-foreground: oklch(0.285 0.08 254);
+
+  /* Brioche Gold brand accent */
+  --brand-gold: oklch(0.585 0.145 58);           /* #B4691E */
+  --brand-gold-soft: oklch(0.945 0.045 78);
+  --brand-gold-foreground: oklch(0.38 0.1 55);
+
+  /* Semantic reconciliation tokens */
+  --diff-missing-bg: #dc2626;
+  --diff-missing-fg: #ffffff;
+  --diff-surplus-bg: #fde047;
+  --diff-surplus-fg: #1c1917;
+  --diff-surplus-border: #eab308;
+  --diff-ok-bg: oklch(0.945 0.048 158);
+  --diff-ok-fg: oklch(0.36 0.115 158);
+  --diff-ok-border: oklch(0.865 0.07 158);
+
+  --override-bg: #f4b084;
+  --override-bg-soft: rgba(244, 176, 132, 0.22);
+  --override-bg-solid: #fdece1;
+  --highlight-bg-solid: #fffbeb;
+  --row-hover-solid: #f2f4f7;
+  --override-border: #d68149;
+  --override-fg: #1f2937;
+
+  /* Scrollbars (3:1+ thumb contrast) */
+  --scrollbar-track: #eef1f5;
+  --scrollbar-thumb: #94a3b8;
+  --scrollbar-thumb-hover: #64748b;
+
+  accent-color: var(--primary);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  color-scheme: dark;
+
+  /* Night-shift OLED-friendly midnight navy */
+  --background: oklch(0.165 0.02 260);           /* #0B0F17 */
+  --foreground: oklch(0.935 0.008 250);
+  --card: oklch(0.205 0.022 258);                /* #121824 */
+  --card-foreground: oklch(0.935 0.008 250);
+  --popover: oklch(0.225 0.024 258);
+  --popover-foreground: oklch(0.945 0.008 250);
+
+  --primary: oklch(0.645 0.16 255);              /* Luminous Parisian cobalt */
+  --primary-foreground: oklch(0.99 0 0);
+
+  --secondary: oklch(0.258 0.024 258);
+  --secondary-foreground: oklch(0.92 0.01 250);
+
+  --muted: oklch(0.245 0.022 258);
+  --muted-foreground: oklch(0.69 0.02 255);
+
+  --accent: oklch(0.275 0.028 258);
+  --accent-foreground: oklch(0.955 0.008 250);
+
+  --destructive: oklch(0.63 0.21 25);
+  --destructive-foreground: oklch(0.99 0 0);
+
+  --border: oklch(0.305 0.022 258);
+  --input: oklch(0.32 0.024 258);
+  --ring: oklch(0.66 0.15 255);
+
+  --sidebar: oklch(0.185 0.022 258);             /* #0E131E */
+  --sidebar-foreground: oklch(0.90 0.012 250);
+  --sidebar-muted: oklch(0.62 0.02 255);
+  --sidebar-border: oklch(0.27 0.022 258);
+  --sidebar-active: oklch(0.255 0.032 258);
+  --sidebar-active-foreground: oklch(0.96 0.008 250);
+
+  --brand-gold: oklch(0.755 0.145 72);           /* Warm Brioche Gold #E09F4B */
+  --brand-gold-soft: oklch(0.295 0.055 68);
+  --brand-gold-foreground: oklch(0.86 0.12 75);
+
+  /* High-contrast night-shift reconciliation tokens */
+  --diff-missing-bg: #ef4444;
+  --diff-missing-fg: #ffffff;
+  --diff-surplus-bg: #facc15;
+  --diff-surplus-fg: #111827;
+  --diff-surplus-border: #ca8a04;
+  --diff-ok-bg: oklch(0.27 0.055 160);
+  --diff-ok-fg: oklch(0.82 0.12 160);
+  --diff-ok-border: oklch(0.38 0.08 160);
+
+  --override-bg: #f4b084;
+  --override-bg-soft: rgba(244, 176, 132, 0.14);
+  --override-bg-solid: #2b211f;
+  --highlight-bg-solid: #2b2416;
+  --row-hover-solid: #1a2232;
+  --override-border: #e29564;
+  --override-fg: #171717;
+
+  --scrollbar-track: #111827;
+  --scrollbar-thumb: #475569;
+  --scrollbar-thumb-hover: #64748b;
+
+  accent-color: var(--brand-gold);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [type="button"]:not(:disabled),
+  [type="submit"]:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  label:has(> input[type="checkbox"]:not(:disabled)),
+  label:has(> button[role="checkbox"]:not(:disabled)) {
+    cursor: pointer;
+  }
+}
+
+/* Modern scrollbars with accessible 3:1+ contrast & legacy WebKit fallback */
+.scroller,
+main,
+[data-slot="table-container"],
+[data-slot="scroll-area-viewport"] {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .scroller,
+  main,
+  [data-slot="table-container"],
+  [data-slot="scroll-area-viewport"] {
+    scrollbar-width: auto;
+  }
+
+  .scroller::-webkit-scrollbar,
+  main::-webkit-scrollbar,
+  [data-slot="table-container"]::-webkit-scrollbar,
+  [data-slot="scroll-area-viewport"]::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  .scroller::-webkit-scrollbar-track,
+  main::-webkit-scrollbar-track,
+  [data-slot="table-container"]::-webkit-scrollbar-track,
+  [data-slot="scroll-area-viewport"]::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  .scroller::-webkit-scrollbar-thumb,
+  main::-webkit-scrollbar-thumb,
+  [data-slot="table-container"]::-webkit-scrollbar-thumb,
+  [data-slot="scroll-area-viewport"]::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+/* Subtle dropzone drag-over pulse & reduced-motion guard */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

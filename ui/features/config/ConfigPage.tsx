@@ -13,12 +13,8 @@ export function ConfigPage() {
     <div className="max-w-6xl mx-auto">
       <Tabs defaultValue="master" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="master">
-            Master List ({masterCount})
-          </TabsTrigger>
-          <TabsTrigger value="alias">
-            Ánh xạ Alias ({aliasCount})
-          </TabsTrigger>
+          <TabsTrigger value="master">Master List ({masterCount})</TabsTrigger>
+          <TabsTrigger value="alias">Ánh xạ Alias ({aliasCount})</TabsTrigger>
           <TabsTrigger value="exclusion">
             Quy tắc loại trừ ({ruleCount})
           </TabsTrigger>

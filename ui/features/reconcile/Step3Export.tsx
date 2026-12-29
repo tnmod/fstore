@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   FileSpreadsheet,
   FolderOpen,
@@ -28,11 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  extractErrorMessage,
-  formatDateVn,
-  getFileName,
-} from "@/lib/format";
+import { extractErrorMessage, formatDateVn, getFileName } from "@/lib/format";
 import { api, pickExcelFiles, pickSaveExcelPath } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/store/useConfigStore";
@@ -191,7 +188,7 @@ export function Step3Export() {
         <Alert variant="success">
           <CheckCircle2 />
           <AlertTitle>Đã chốt phiên &amp; xuất Excel thành công!</AlertTitle>
-          <AlertDescription className="w-full space-y-2 mt-1">
+          <AlertDescription className="w-full space-y-2.5 mt-1">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div>
                 <strong>File đã lưu:</strong>{" "}
@@ -213,23 +210,21 @@ export function Step3Export() {
               </div>
             </div>
             {lastExportResult.warnings.length > 0 ? (
-              <div className="rounded bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-900">
+              <div className="rounded-lg bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200">
                 {lastExportResult.warnings.join(" · ")}
               </div>
             ) : null}
-            <div className="flex items-center gap-2 pt-1">
-              <Button
-                size="sm"
-                variant="outline"
-                className="bg-white"
-                onClick={() =>
-                  void api.revealInExplorer(lastExportResult.outputPath)
-                }
-              >
-                <FolderOpen />
-                Mở thư mục chứa file
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="bg-card"
+              onClick={() =>
+                void api.revealInExplorer(lastExportResult.outputPath)
+              }
+            >
+              <FolderOpen className="size-3.5" />
+              Mở thư mục chứa file
+            </Button>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -240,83 +235,86 @@ export function Step3Export() {
           <CardTitle className="text-sm">
             Tổng kết phiên ngày {formatDateVn(reconcileDate)}
           </CardTitle>
-          <CardDescription className="text-xs">
-            Kiểm tra lại trước khi chốt phiên vào SQLite và xuất file Excel.
+          <CardDescription>
+            Kiểm tra lại các chỉ số trước khi lưu phiên chốt vào SQLite và xuất
+            báo cáo Excel.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-4 flex flex-wrap gap-2">
-          <Badge variant="secondary" className="tabular-nums">
+          <Badge variant="secondary" className="tabular-nums h-6 px-2.5">
             Tổng SKU: {summary.totalItems}
           </Badge>
-          <Badge className="bg-emerald-600 text-white tabular-nums">
+          <Badge className="bg-[var(--diff-ok-bg)] text-[var(--diff-ok-fg)] border border-[var(--diff-ok-border)] hover:bg-[var(--diff-ok-bg)] tabular-nums h-6 px-2.5">
             Khớp: {summary.matchedCount}
           </Badge>
-          <Badge className="bg-[#FF0000] text-white tabular-nums">
+          <Badge className="bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] hover:bg-[var(--diff-missing-bg)] tabular-nums h-6 px-2.5">
             Thiếu (&gt;0): {summary.missingCount}
           </Badge>
-          <Badge className="bg-[#FFFF00] text-slate-950 border border-amber-400 tabular-nums">
+          <Badge className="bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] border border-[var(--diff-surplus-border)] hover:bg-[var(--diff-surplus-bg)] tabular-nums h-6 px-2.5">
             Dư (&lt;0): {summary.surplusCount}
           </Badge>
-          <Badge className="bg-[#F4B084] text-slate-950 border border-[#d68149] tabular-nums">
+          <Badge className="bg-[var(--override-bg)] text-[var(--override-fg)] border border-[var(--override-border)] hover:bg-[var(--override-bg)] tabular-nums h-6 px-2.5">
             Sửa tay: {summary.overriddenCount}
           </Badge>
-          <Badge variant="outline" className="tabular-nums">
-            Log ghi NOTE LỆCH: {discrepancyLogs.length}
+          <Badge variant="outline" className="tabular-nums h-6 px-2.5">
+            Log NOTE LỆCH: {discrepancyLogs.length}
           </Badge>
         </CardContent>
       </Card>
 
-      {/* Export Options */}
+      {/* Export Mode Options */}
       <Card className="py-4 gap-4">
         <CardHeader className="px-4 pb-0">
           <CardTitle className="text-sm flex items-center gap-2">
-            <FileSpreadsheet className="size-4 text-amber-700" />
+            <FileSpreadsheet className="size-4 text-brand-gold" />
             Cấu hình xuất Excel
           </CardTitle>
         </CardHeader>
         <CardContent className="px-4 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setExportMode("modeAAppend")}
-              className={cn(
-                "text-left rounded-lg border p-3.5 transition-colors space-y-1",
-                exportMode === "modeAAppend"
-                  ? "border-amber-500 bg-amber-50/60 ring-1 ring-amber-400"
-                  : "hover:bg-muted/40",
-              )}
-            >
-              <div className="text-sm font-semibold">
-                Chế độ A · Ghi nối vào Excel tổng tháng
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Giữ nguyên toàn bộ sheet cũ, merge, công thức và liên kết ngoài
-                của <code>Sheet2</code> (externalLinks).
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setExportMode("modeBClean")}
-              className={cn(
-                "text-left rounded-lg border p-3.5 transition-colors space-y-1",
-                exportMode === "modeBClean"
-                  ? "border-amber-500 bg-amber-50/60 ring-1 ring-amber-400"
-                  : "hover:bg-muted/40",
-              )}
-            >
-              <div className="text-sm font-semibold">
-                Chế độ B · Xuất báo cáo ngày sạch
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Tạo file Excel mới gọn nhẹ chỉ gồm kết quả ngày hôm nay và sheet
-                log lệch (nếu có).
-              </p>
-            </button>
+            {(
+              [
+                {
+                  id: "modeAAppend" as const,
+                  title: "Chế độ A · Ghi nối Excel tổng tháng",
+                  desc: "Giữ nguyên sheet cũ, merge, công thức và liên kết ngoài của Sheet2.",
+                },
+                {
+                  id: "modeBClean" as const,
+                  title: "Chế độ B · Xuất báo cáo ngày sạch",
+                  desc: "Tạo file Excel mới gọn nhẹ gồm bảng đối chiếu ngày và sheet log lệch.",
+                },
+              ] as const
+            ).map((opt) => {
+              const active = exportMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setExportMode(opt.id)}
+                  className={cn(
+                    "relative text-left rounded-xl border p-4 transition-all space-y-1",
+                    active
+                      ? "border-brand-gold bg-brand-gold-soft/45 dark:bg-brand-gold-soft/25 ring-1 ring-brand-gold/40"
+                      : "border-border hover:bg-muted/50",
+                  )}
+                >
+                  {active ? (
+                    <span className="absolute top-3 right-3 size-5 rounded-full bg-brand-gold text-white flex items-center justify-center">
+                      <Check className="size-3" />
+                    </span>
+                  ) : null}
+                  <div className="text-sm font-semibold pr-7">{opt.title}</div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {opt.desc}
+                  </p>
+                </button>
+              );
+            })}
           </div>
 
           {exportMode === "modeAAppend" ? (
-            <div className="space-y-3 rounded-lg border bg-muted/20 p-3.5">
+            <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium">
                   File Excel tổng tháng gốc
@@ -326,20 +324,20 @@ export function Step3Export() {
                     value={effectiveSourcePath}
                     readOnly
                     placeholder="Chọn file Excel tổng tháng..."
-                    className="bg-white text-xs font-mono"
+                    className="bg-background text-xs font-mono"
                   />
                   <Button
                     variant="outline"
                     size="sm"
-                    className="shrink-0"
+                    className="shrink-0 h-9"
                     onClick={() => void handlePickSourceWorkbook()}
                   >
-                    <FolderOpen />
+                    <FolderOpen className="size-3.5" />
                     Chọn
                   </Button>
                 </div>
                 {customSourceSheets.length > 0 ? (
-                  <div className="space-y-1">
+                  <div className="space-y-1 pt-1">
                     <label className="text-[11px] font-medium text-muted-foreground">
                       Sheet tháng đích
                     </label>
@@ -347,7 +345,10 @@ export function Step3Export() {
                       value={customSourceSheet}
                       onValueChange={setCustomSourceSheet}
                     >
-                      <SelectTrigger size="sm" className="w-full bg-white text-xs">
+                      <SelectTrigger
+                        size="sm"
+                        className="w-full bg-background text-xs"
+                      >
                         <SelectValue placeholder="Chọn sheet tháng..." />
                       </SelectTrigger>
                       <SelectContent>
@@ -398,12 +399,12 @@ export function Step3Export() {
                 </div>
               </div>
 
-              <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <label className="flex items-start gap-2.5 text-xs">
                 <Checkbox
                   checked={allowOverwriteSource}
                   onCheckedChange={(v) => setAllowOverwriteSource(Boolean(v))}
                 />
-                <span>
+                <span className="leading-relaxed">
                   Cho phép ghi đè trực tiếp lên file gốc (mặc định nên xuất ra
                   file bản sao mới để an toàn).
                 </span>
@@ -411,12 +412,12 @@ export function Step3Export() {
             </div>
           ) : null}
 
-          <label className="flex items-start gap-2 text-xs cursor-pointer">
+          <label className="flex items-start gap-2.5 text-xs">
             <Checkbox
               checked={writeNoteLech}
               onCheckedChange={(v) => setWriteNoteLech(Boolean(v))}
             />
-            <span>
+            <span className="leading-relaxed">
               Ghi nối {discrepancyLogs.length} dòng chênh lệch vào sheet{" "}
               <strong>NOTE LỆCH</strong> dạng phẳng (cột A:E) — tự động thay thế
               log cũ cùng ngày nếu xuất lại.
@@ -430,15 +431,15 @@ export function Step3Export() {
                 value={outputPath}
                 onChange={(e) => setOutputPath(e.target.value)}
                 placeholder="Bấm 'Chọn nơi lưu...' để chọn đường dẫn file .xlsx"
-                className="bg-white text-xs font-mono"
+                className="bg-background text-xs font-mono"
               />
               <Button
                 variant="outline"
                 size="sm"
-                className="shrink-0"
+                className="shrink-0 h-9"
                 onClick={() => void handleChooseOutput()}
               >
-                <FolderOpen />
+                <FolderOpen className="size-3.5" />
                 Chọn nơi lưu...
               </Button>
             </div>
@@ -448,14 +449,14 @@ export function Step3Export() {
 
       <div className="flex items-center justify-between gap-3">
         <Button variant="outline" onClick={() => setStep(2)}>
-          <ArrowLeft />
+          <ArrowLeft className="size-4" />
           Quay lại kiểm tra
         </Button>
         <Button
           size="lg"
           disabled={isExporting}
           onClick={() => void handleFinalize()}
-          className="bg-emerald-700 hover:bg-emerald-800 text-white min-w-56"
+          className="bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white min-w-56 font-semibold shadow-xs"
         >
           {isExporting ? <Loader2 className="animate-spin" /> : <Save />}
           Chốt phiên &amp; Xuất Excel

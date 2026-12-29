@@ -3,7 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>fstore</title>
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var stored = localStorage.getItem("fstore-theme");
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        var content = stored === "light" || stored === "dark" ? stored : "light dark";
+        if (meta) meta.setAttribute("content", content);
+        var isDark =
+          stored === "dark" ||
+          (stored !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", isDark);
+      } catch (e) {}
+    </script>
+    <title>fstore — Đối chiếu bán hàng · Paris Baguette</title>
   </head>
   <body>
     <div id="root"></div>

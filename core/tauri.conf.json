@@ -12,11 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "fstore",
-        "width": 1024,
-        "height": 700,
-        "minWidth": 800,
-        "minHeight": 560,
+        "title": "fstore — Đối chiếu hàng bán",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 640,
         "resizable": true
       }
     ],

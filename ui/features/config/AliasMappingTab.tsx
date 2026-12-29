@@ -64,18 +64,18 @@ export function AliasMappingTab() {
 
   return (
     <div className="space-y-4">
-      <Alert className="border-sky-200 bg-sky-50/70">
-        <Info className="text-sky-700" />
-        <AlertTitle className="text-sky-950 text-xs font-semibold">
-          Lưu ý kiểm tra mã POS cho dòng Pound Cake
-        </AlertTitle>
-        <AlertDescription className="text-xs text-sky-900">
-          Mặc định đã cấu hình sẵn{" "}
-          <code className="font-semibold">VN102159 → VN201074</code> (Caramel
-          Walnut Pound Cake). Vui lòng xác minh thêm xem{" "}
-          <code className="font-semibold">VN201075</code>{" "}
-          <em>((CK) SEMI CHOCOLATE POUND CAKE)</em> có mã bán POS khác nhau hay
-          không để bổ sung kịp thời.
+      <Alert variant="info">
+        <Info />
+        <AlertTitle>Lưu ý kiểm tra mã POS cho dòng Pound Cake</AlertTitle>
+        <AlertDescription>
+          <span>
+            Mặc định đã cấu hình sẵn{" "}
+            <code className="font-mono font-semibold">VN102159 → VN201074</code>{" "}
+            (Caramel Walnut Pound Cake). Vui lòng xác minh thêm xem{" "}
+            <code className="font-mono font-semibold">VN201075</code>{" "}
+            <em>((CK) SEMI CHOCOLATE POUND CAKE)</em> có mã bán POS khác nhau hay
+            không để bổ sung kịp thời.
+          </span>
         </AlertDescription>
       </Alert>
 
@@ -90,33 +90,36 @@ export function AliasMappingTab() {
           <CardTitle className="text-sm">
             Bảng ánh xạ SKU tương đương (Alias · {aliases.length} cặp)
           </CardTitle>
-          <CardDescription className="text-xs">
+          <CardDescription>
             Tự động cộng dồn sản lượng từ mã bán POS / mã phụ về đúng dòng mã
             kho / CK trong Master List.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-lg border bg-muted/30">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 p-3 rounded-xl border border-border bg-muted/35">
             <Input
-              className="sm:col-span-2 h-8 text-xs bg-white font-mono uppercase"
-              placeholder="Mã nguồn (POS)"
+              className="lg:col-span-2 h-8 text-xs bg-background font-mono uppercase"
+              placeholder="Mã POS"
               value={sourceCode}
               onChange={(e) => setSourceCode(e.target.value)}
             />
             <Input
-              className="sm:col-span-2 h-8 text-xs bg-white font-mono uppercase"
-              placeholder="Mã đích (Master)"
+              className="lg:col-span-2 h-8 text-xs bg-background font-mono uppercase"
+              placeholder="Mã Master"
               value={targetItemId}
               onChange={(e) => setTargetItemId(e.target.value)}
             />
             <Input
-              className="sm:col-span-3 h-8 text-xs bg-white"
+              className="sm:col-span-2 lg:col-span-4 h-8 text-xs bg-background"
               placeholder="Gợi ý tên bánh..."
               value={sourceNameHint}
               onChange={(e) => setSourceNameHint(e.target.value)}
             />
             <Select value={appliesTo} onValueChange={setAppliesTo}>
-              <SelectTrigger size="sm" className="sm:col-span-2 h-8 text-xs bg-white w-full">
+              <SelectTrigger
+                size="sm"
+                className="lg:col-span-2 h-8 text-xs bg-background w-full"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -127,32 +130,32 @@ export function AliasMappingTab() {
                 <SelectItem value="KIEMKE">Chỉ Kiểm kê</SelectItem>
               </SelectContent>
             </Select>
-            <Input
-              className="sm:col-span-2 h-8 text-xs bg-white"
-              placeholder="Ghi chú..."
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
             <Button
               size="sm"
-              className="sm:col-span-1 h-8 text-xs"
+              className="lg:col-span-2 h-8 text-xs whitespace-nowrap"
               disabled={!sourceCode.trim() || !targetItemId.trim()}
               onClick={() => void handleSave()}
             >
-              <Plus />
-              Lưu
+              <Plus className="size-3.5" />
+              Lưu Alias
             </Button>
+            <Input
+              className="sm:col-span-2 lg:col-span-12 h-8 text-xs bg-background"
+              placeholder="Ghi chú tùy chọn (VD: Cặp mã POS và mã kho CK cùng loại bánh)..."
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
           </div>
 
-          <div className="rounded-lg border overflow-hidden">
-            <Table>
-              <TableHeader className="bg-slate-100">
-                <TableRow>
-                  <TableHead className="text-xs w-44">Ánh xạ</TableHead>
-                  <TableHead className="text-xs">Gợi ý tên nguồn</TableHead>
-                  <TableHead className="text-xs w-28">Áp dụng</TableHead>
-                  <TableHead className="text-xs">Ghi chú</TableHead>
-                  <TableHead className="text-xs text-right w-16">Xóa</TableHead>
+          <div className="rounded-xl border border-border/80 overflow-hidden">
+            <Table ariaLabel="Bảng ánh xạ SKU Alias">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-48">Ánh xạ</TableHead>
+                  <TableHead>Gợi ý tên nguồn</TableHead>
+                  <TableHead className="w-28">Áp dụng</TableHead>
+                  <TableHead>Ghi chú</TableHead>
+                  <TableHead className="text-right w-16">Xóa</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -161,8 +164,10 @@ export function AliasMappingTab() {
                     <TableCell className="text-xs font-mono">
                       <div className="flex items-center gap-1.5 font-semibold">
                         <span>{a.sourceCode}</span>
-                        <ArrowRight className="size-3.5 text-amber-700" />
-                        <span className="text-sky-800">{a.targetItemId}</span>
+                        <ArrowRight className="size-3.5 text-brand-gold" />
+                        <span className="text-sky-700 dark:text-sky-300">
+                          {a.targetItemId}
+                        </span>
                       </div>
                     </TableCell>
                     <TableCell className="text-xs">
@@ -173,14 +178,15 @@ export function AliasMappingTab() {
                         {a.appliesTo}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
+                    <TableCell className="text-xs text-muted-foreground whitespace-normal max-w-64 leading-relaxed">
                       {a.note ?? "—"}
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="size-7 text-muted-foreground hover:text-red-700"
+                        className="size-7 text-muted-foreground hover:text-destructive"
+                        aria-label={`Xóa alias ${a.sourceCode}`}
                         onClick={() => void deleteAlias(a.sourceCode)}
                       >
                         <Trash2 className="size-3.5" />

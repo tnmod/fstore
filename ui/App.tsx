@@ -7,16 +7,20 @@ import { ReconcilePage } from "@/features/reconcile/ReconcilePage";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useNavigationStore } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
+import { useThemeStore } from "@/store/useThemeStore";
 
 function App() {
   const activeRoute = useNavigationStore((s) => s.activeRoute);
   const loadConfig = useConfigStore((s) => s.loadAll);
   const loadLatestDraft = useReconcileStore((s) => s.loadLatestDraft);
+  const initThemeListener = useThemeStore((s) => s.initThemeListener);
 
   useEffect(() => {
+    const cleanupTheme = initThemeListener();
     void loadConfig();
     void loadLatestDraft();
-  }, [loadConfig, loadLatestDraft]);
+    return cleanupTheme;
+  }, [initThemeListener, loadConfig, loadLatestDraft]);
 
   return (
     <AppShell>

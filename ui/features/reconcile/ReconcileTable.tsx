@@ -73,7 +73,7 @@ function EditableNumberCell({
   };
 
   return (
-    <div className="flex items-center justify-end gap-0.5 group">
+    <div className="flex items-center justify-end gap-0.5">
       <Tooltip>
         <TooltipTrigger asChild>
           <input
@@ -96,25 +96,23 @@ function EditableNumberCell({
             }}
             aria-label={label}
             className={cn(
-              "w-16 h-7 rounded px-1.5 text-right text-xs tabular-nums border outline-none transition-colors",
+              "w-12 h-7 rounded-md px-1 text-right text-xs tabular-nums border outline-none transition-all",
               isOverridden
-                ? "bg-[#F4B084] border-[#d68149] text-slate-950 font-semibold"
-                : "bg-transparent border-transparent hover:border-slate-300 focus:bg-white focus:border-amber-500",
+                ? "bg-[var(--override-bg)] border-[var(--override-border)] text-[var(--override-fg)] font-semibold shadow-2xs"
+                : "bg-transparent border-transparent text-foreground hover:border-border hover:bg-background focus:bg-background focus:border-primary focus:ring-2 focus:ring-ring/30",
             )}
           />
         </TooltipTrigger>
         <TooltipContent side="top">
           <div className="space-y-0.5 text-[11px]">
-            <div>
-              <strong>{label}</strong>
-            </div>
+            <div className="font-semibold">{label}</div>
             <div>Số gốc từ file: {formatQty(rawValue)}</div>
             {isOverridden ? (
-              <div className="text-amber-200">
+              <div className="text-amber-300 dark:text-amber-700 font-medium">
                 Đã sửa tay → {formatQty(value)}
               </div>
             ) : (
-              <div className="opacity-75">Bấm để sửa tay</div>
+              <div className="opacity-75">Bấm để chỉnh sửa nhanh</div>
             )}
           </div>
         </TooltipContent>
@@ -125,7 +123,8 @@ function EditableNumberCell({
           type="button"
           onClick={onUndo}
           title="Khôi phục số gốc"
-          className="text-slate-600 hover:text-slate-950 p-0.5 rounded"
+          aria-label={`Khôi phục ${label}`}
+          className="text-muted-foreground hover:text-foreground p-0.5 rounded transition-colors"
         >
           <RotateCcw className="size-3" />
         </button>
@@ -174,23 +173,42 @@ export function ReconcileTable({
   );
 
   return (
-    <div className="rounded-lg border bg-card overflow-hidden">
-      <Table>
-        <TableHeader className="bg-slate-100 sticky top-0 z-10">
-          <TableRow>
-            <TableHead className="w-10 text-center text-xs">#</TableHead>
-            <TableHead className="w-28 text-xs">Mã hàng</TableHead>
-            <TableHead className="min-w-52 text-xs">Tên sản phẩm</TableHead>
-            <TableHead className="w-14 text-center text-xs">ĐVT</TableHead>
-            <TableHead className="w-20 text-right text-xs">Tồn trước</TableHead>
-            <TableHead className="w-20 text-right text-xs">Nhập</TableHead>
-            <TableHead className="w-20 text-right text-xs">Bán</TableHead>
-            <TableHead className="w-20 text-right text-xs">Xuất hủy</TableHead>
-            <TableHead className="w-20 text-right text-xs">Tồn cuối</TableHead>
-            <TableHead className="w-24 text-center text-xs">
-              Chênh lệch
+    <div className="rounded-xl border border-border/80 bg-card shadow-xs overflow-hidden">
+      <Table
+        ariaLabel="Bảng đối chiếu hàng bán chi tiết"
+        containerClassName="max-h-[calc(100vh-310px)] min-h-[340px]"
+      >
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="w-8 px-1.5 text-center bg-muted">#</TableHead>
+            <TableHead className="w-[106px] px-2.5 sticky left-0 z-30 bg-muted border-r border-border shadow-[2px_0_6px_-2px_rgba(0,0,0,0.18)]">
+              Mã hàng
             </TableHead>
-            <TableHead className="min-w-44 text-xs">
+            <TableHead className="min-w-44 max-w-52 px-2.5 bg-muted">
+              Tên sản phẩm
+            </TableHead>
+            <TableHead className="w-12 px-1.5 text-center bg-muted">
+              ĐVT
+            </TableHead>
+            <TableHead className="w-[68px] px-1.5 text-right bg-muted">
+              Tồn đầu
+            </TableHead>
+            <TableHead className="w-[64px] px-1.5 text-right bg-muted">
+              Nhập
+            </TableHead>
+            <TableHead className="w-[64px] px-1.5 text-right bg-muted">
+              Bán
+            </TableHead>
+            <TableHead className="w-[68px] px-1.5 text-right bg-muted">
+              Xuất hủy
+            </TableHead>
+            <TableHead className="w-[68px] px-1.5 text-right bg-muted">
+              Tồn cuối
+            </TableHead>
+            <TableHead className="w-[74px] px-2 text-center bg-muted">
+              Lệch
+            </TableHead>
+            <TableHead className="min-w-36 px-2.5 bg-muted">
               Ghi chú sửa tay
             </TableHead>
           </TableRow>
@@ -200,9 +218,9 @@ export function ReconcileTable({
             <TableRow>
               <TableCell
                 colSpan={11}
-                className="text-center py-10 text-xs text-muted-foreground"
+                className="text-center py-12 text-xs text-muted-foreground"
               >
-                Không có dòng sản phẩm nào khớp bộ lọc hiện tại.
+                Không có sản phẩm nào khớp bộ lọc hiện tại.
               </TableCell>
             </TableRow>
           ) : (
@@ -213,24 +231,36 @@ export function ReconcileTable({
               const hasWarn = warningItemIds.has(row.itemId);
               const hasInfo =
                 row.hasZeroPriceRows || row.aliasBreakdown.length > 0;
+              const isHighlighted = highlightItemId === row.itemId;
+
+              // Always use 100% OPAQUE surface colors on sticky cells so scrolled text never bleeds through
+              const stickyCellBg = isHighlighted
+                ? "bg-[var(--highlight-bg-solid)]"
+                : isOverridden
+                  ? "bg-[var(--override-bg-solid)]"
+                  : "bg-card group-hover/row:bg-[var(--row-hover-solid)]";
 
               return (
                 <TableRow
                   key={row.itemId}
                   id={`row-${row.itemId}`}
                   className={cn(
-                    "transition-colors",
-                    highlightItemId === row.itemId &&
-                      "ring-2 ring-inset ring-amber-500 bg-amber-50",
+                    isHighlighted &&
+                      "bg-[var(--highlight-bg-solid)] ring-2 ring-inset ring-brand-gold",
                     isOverridden &&
-                      highlightItemId !== row.itemId &&
-                      "bg-[#F4B084]/15",
+                      !isHighlighted &&
+                      "bg-[var(--override-bg-solid)]",
                   )}
                 >
-                  <TableCell className="text-center text-xs text-muted-foreground tabular-nums">
+                  <TableCell className="px-1.5 text-center text-[11px] text-muted-foreground tabular-nums">
                     {idx + 1}
                   </TableCell>
-                  <TableCell className="text-xs font-mono font-semibold">
+                  <TableCell
+                    className={cn(
+                      "sticky left-0 z-10 px-2.5 text-xs font-mono font-semibold border-r border-border shadow-[2px_0_6px_-2px_rgba(0,0,0,0.18)] transition-colors",
+                      stickyCellBg,
+                    )}
+                  >
                     <div className="flex items-center gap-1">
                       <span>{row.itemId}</span>
                       {row.isNewMasterItem ? (
@@ -240,15 +270,15 @@ export function ReconcileTable({
                       ) : null}
                       {hasWarn ? (
                         <span
-                          className="size-2 rounded-full bg-amber-500 shrink-0"
-                          title="Có cảnh báo ở tab Cảnh báo"
+                          className="size-1.5 rounded-full bg-brand-gold shrink-0"
+                          title="Có cảnh báo ở tab Cảnh báo V1–V3"
                         />
                       ) : null}
                     </div>
                   </TableCell>
-                  <TableCell className="text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate max-w-64" title={row.itemName}>
+                  <TableCell className="px-2.5 text-xs max-w-[210px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="truncate" title={row.itemName}>
                         {row.itemName}
                       </span>
                       {hasInfo ? (
@@ -256,15 +286,15 @@ export function ReconcileTable({
                           <TooltipTrigger asChild>
                             <button
                               type="button"
-                              className="text-sky-600 hover:text-sky-800 shrink-0"
+                              className="text-sky-600 dark:text-sky-400 hover:opacity-80 shrink-0"
                               aria-label="Chi tiết gộp mã"
                             >
                               <Info className="size-3.5" />
                             </button>
                           </TooltipTrigger>
                           <TooltipContent className="max-w-xs space-y-1 text-[11px]">
-                            <div>
-                              <strong>Chi tiết dữ liệu nguồn</strong>
+                            <div className="font-semibold">
+                              Chi tiết dữ liệu nguồn
                             </div>
                             {row.unitPrice != null ? (
                               <div>
@@ -276,19 +306,20 @@ export function ReconcileTable({
                               <div>Số dòng POS đã gộp: {row.salesLineCount}</div>
                             ) : null}
                             {row.hasZeroPriceRows ? (
-                              <div className="text-amber-200">
+                              <div className="text-amber-300 dark:text-amber-700">
                                 Có dòng bán 0₫ đã được cộng gộp đầy đủ.
                               </div>
                             ) : null}
                             {row.aliasBreakdown.length > 0 ? (
-                              <div className="pt-1 border-t border-white/20 space-y-0.5">
+                              <div className="pt-1 border-t border-current/20 space-y-0.5">
                                 <div className="font-semibold">
                                   Đã cộng từ mã Alias:
                                 </div>
                                 {row.aliasBreakdown.map((ab, i) => (
                                   <div key={i}>
-                                    • {ab.sourceCode} ({sourceShortLabel(ab.source)}
-                                    ): +{formatQty(ab.quantity)}
+                                    • {ab.sourceCode} (
+                                    {sourceShortLabel(ab.source)}): +
+                                    {formatQty(ab.quantity)}
                                   </div>
                                 ))}
                               </div>
@@ -298,10 +329,10 @@ export function ReconcileTable({
                       ) : null}
                     </div>
                   </TableCell>
-                  <TableCell className="text-center text-xs text-muted-foreground">
+                  <TableCell className="px-1.5 text-center text-[11px] text-muted-foreground">
                     {row.unitId}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="px-1.5 text-right">
                     {fieldCell(
                       row,
                       "prevStock",
@@ -309,13 +340,13 @@ export function ReconcileTable({
                       row.prevStockRaw,
                     )}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="px-1.5 text-right">
                     {fieldCell(row, "nhap", row.nhapFinal, row.nhapRaw)}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="px-1.5 text-right">
                     {fieldCell(row, "ban", row.banFinal, row.banRaw)}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="px-1.5 text-right">
                     {fieldCell(
                       row,
                       "xuatHuy",
@@ -323,7 +354,7 @@ export function ReconcileTable({
                       row.xuatHuyRaw,
                     )}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="px-1.5 text-right">
                     {fieldCell(
                       row,
                       "closingStock",
@@ -331,21 +362,23 @@ export function ReconcileTable({
                       row.closingRaw,
                     )}
                   </TableCell>
-                  <TableCell className="text-center">
+                  <TableCell className="px-2 text-center">
                     <span
                       className={cn(
-                        "inline-flex items-center justify-center min-w-14 px-2 py-0.5 rounded font-bold text-xs tabular-nums",
-                        hasDiffPos && "bg-[#FF0000] text-white",
-                        hasDiffNeg && "bg-[#FFFF00] text-slate-950 border border-amber-400",
+                        "inline-flex items-center justify-center min-w-11 px-1.5 py-0.5 rounded-md font-bold text-xs tabular-nums border",
+                        hasDiffPos &&
+                          "bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] border-transparent",
+                        hasDiffNeg &&
+                          "bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] border-[var(--diff-surplus-border)]",
                         !hasDiffPos &&
                           !hasDiffNeg &&
-                          "bg-emerald-50 text-emerald-700 border border-emerald-200",
+                          "bg-[var(--diff-ok-bg)] text-[var(--diff-ok-fg)] border-[var(--diff-ok-border)]",
                       )}
                     >
                       {formatDiff(row.diff)}
                     </span>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="px-2.5">
                     {isOverridden ? (
                       <div className="flex items-center gap-1">
                         <Input
@@ -354,20 +387,21 @@ export function ReconcileTable({
                             updateOverrideReason(row.itemId, e.target.value)
                           }
                           placeholder="Lý do sửa tay..."
-                          className="h-7 text-xs bg-white"
+                          className="h-7 text-xs bg-background"
                         />
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-7 shrink-0"
+                          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
                           title="Hoàn tác toàn bộ dòng"
+                          aria-label={`Hoàn tác dòng ${row.itemId}`}
                           onClick={() => undoOverride(row.itemId)}
                         >
                           <RotateCcw className="size-3.5" />
                         </Button>
                       </div>
                     ) : (
-                      <span className="text-[11px] text-muted-foreground/60">
+                      <span className="text-[11px] text-muted-foreground/50">
                         —
                       </span>
                     )}
