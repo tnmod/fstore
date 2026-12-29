@@ -1,8 +1,27 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
+
+pub const CURRENT_DB_SCHEMA_VERSION: i64 = 1;
+pub const APP_MIN_ROLLBACK_VERSION: &str = "1.0.0";
+
+pub fn max_semver_str(a: &str, b: &str) -> String {
+    let parse = |s: &str| semver::Version::parse(s.trim().trim_start_matches('v'));
+    match (parse(a), parse(b)) {
+        (Ok(va), Ok(vb)) => {
+            if va >= vb {
+                va.to_string()
+            } else {
+                vb.to_string()
+            }
+        }
+        (Ok(va), Err(_)) => va.to_string(),
+        (Err(_), Ok(vb)) => vb.to_string(),
+        (Err(_), Err(_)) => APP_MIN_ROLLBACK_VERSION.to_string(),
+    }
+}
 
 use crate::models::{
     DiscrepancyLogInput, DiscrepancyLogRecord, DraftPayload, ExclusionRule, ExclusionRuleType,
@@ -26,6 +45,7 @@ pub enum DbError {
 
 pub struct Database {
     conn: Mutex<Connection>,
+    db_path: Option<PathBuf>,
 }
 
 fn norm_code(raw: &str) -> String {
@@ -54,6 +74,7 @@ impl Database {
         let conn = Connection::open(path)?;
         let db = Self {
             conn: Mutex::new(conn),
+            db_path: Some(path.to_path_buf()),
         };
         db.init_schema()?;
         Ok(db)
@@ -63,6 +84,7 @@ impl Database {
         let conn = Connection::open_in_memory()?;
         let db = Self {
             conn: Mutex::new(conn),
+            db_path: None,
         };
         db.init_schema()?;
         Ok(db)
@@ -72,7 +94,135 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         conn.execute_batch(include_str!("schema.sql"))?;
         Self::migrate_reconciliation_lines_columns(&conn)?;
+        Self::sync_app_meta(&conn)?;
         Ok(())
+    }
+
+    fn sync_app_meta(conn: &Connection) -> Result<(), DbError> {
+        let existing_schema: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let existing_schema_num = existing_schema
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        let next_schema = existing_schema_num.max(CURRENT_DB_SCHEMA_VERSION);
+        conn.execute(
+            "INSERT INTO app_meta (key, value, updated_at)
+             VALUES ('schema_version', ?1, datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = datetime('now')",
+            params![next_schema.to_string()],
+        )?;
+
+        let existing_min: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = 'min_compatible_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let next_min = match existing_min {
+            Some(prev) => max_semver_str(&prev, APP_MIN_ROLLBACK_VERSION),
+            None => APP_MIN_ROLLBACK_VERSION.to_string(),
+        };
+        conn.execute(
+            "INSERT INTO app_meta (key, value, updated_at)
+             VALUES ('min_compatible_version', ?1, datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = datetime('now')",
+            params![next_min],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_min_compatible_version(&self) -> Result<String, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let val: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = 'min_compatible_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match val {
+            Some(v) => max_semver_str(&v, APP_MIN_ROLLBACK_VERSION),
+            None => APP_MIN_ROLLBACK_VERSION.to_string(),
+        })
+    }
+
+    pub fn set_app_meta(&self, key: &str, value: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute(
+            "INSERT INTO app_meta (key, value, updated_at)
+             VALUES (?1, ?2, datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = datetime('now')",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn create_backup(&self, label: &str) -> Result<Option<PathBuf>, DbError> {
+        let Some(ref db_path) = self.db_path else {
+            return Ok(None);
+        };
+        let parent = match db_path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let backups_dir = parent.join("backups");
+        std::fs::create_dir_all(&backups_dir)
+            .map_err(|e| DbError::Validation(format!("Không thể tạo thư mục sao lưu: {}", e)))?;
+
+        let sanitized: String = label
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+            .collect();
+        let safe_label = if sanitized.is_empty() {
+            "backup"
+        } else {
+            &sanitized
+        };
+        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f");
+        let file_name = format!("fstore_{}_{}.db", safe_label, stamp);
+        let dest_path = backups_dir.join(file_name);
+        let dest_str = dest_path.to_string_lossy().to_string();
+
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        conn.execute("VACUUM INTO ?1", params![dest_str])?;
+        drop(conn);
+
+        // Prune fstore_*.db backups, keeping the 5 newest by filename timestamp
+        if let Ok(entries) = std::fs::read_dir(&backups_dir) {
+            let mut backup_files: Vec<(String, PathBuf)> = entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let path = e.path();
+                    if !path.is_file() {
+                        return None;
+                    }
+                    let name = path.file_name()?.to_string_lossy().to_string();
+                    if name.starts_with("fstore_") && name.ends_with(".db") {
+                        Some((name, path))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            backup_files.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, old_path) in backup_files.into_iter().skip(5) {
+                let _ = std::fs::remove_file(old_path);
+            }
+        }
+
+        Ok(Some(dest_path))
     }
 
     fn migrate_reconciliation_lines_columns(conn: &Connection) -> Result<(), DbError> {
@@ -999,6 +1149,7 @@ mod tests {
 
         let db = Database {
             conn: Mutex::new(conn),
+            db_path: None,
         };
         db.init_schema().unwrap();
 
@@ -1218,5 +1369,77 @@ mod tests {
         db.delete_master_item("vn201074").unwrap();
         let aliases = db.list_sku_aliases().unwrap();
         assert!(!aliases.iter().any(|a| a.target_item_id == "VN201074"));
+    }
+
+    #[test]
+    fn test_app_meta_monotonically_tracks_min_compatible_version() {
+        let db = Database::open_in_memory().unwrap();
+        assert_eq!(db.get_min_compatible_version().unwrap(), APP_MIN_ROLLBACK_VERSION);
+
+        // Simulate a future major migration bumping min_compatible_version to 2.0.0
+        db.set_app_meta("min_compatible_version", "2.0.0").unwrap();
+        assert_eq!(db.get_min_compatible_version().unwrap(), "2.0.0");
+
+        // Re-running init_schema must never lower the compatibility floor
+        db.init_schema().unwrap();
+        assert_eq!(db.get_min_compatible_version().unwrap(), "2.0.0");
+
+        // Setting a lower version string still respects APP_MIN_ROLLBACK_VERSION
+        db.set_app_meta("min_compatible_version", "0.5.0").unwrap();
+        assert_eq!(db.get_min_compatible_version().unwrap(), APP_MIN_ROLLBACK_VERSION);
+
+        // Helper handles 'v' prefix and ordering
+        assert_eq!(max_semver_str("v1.0.2", "1.0.10"), "1.0.10");
+        assert_eq!(max_semver_str("2.0.0", "v1.9.9"), "2.0.0");
+    }
+
+    #[test]
+    fn test_database_create_backup_and_prune_keeps_5() {
+        let unique = format!(
+            "fstore_backup_test_{}_{}",
+            std::process::id(),
+            chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
+        );
+        let temp_dir = std::env::temp_dir().join(unique);
+        let db_path = temp_dir.join("fstore.db");
+        let db = Database::open(&db_path).unwrap();
+
+        let mut last_backup = None;
+        for i in 1..=7 {
+            let path = db
+                .create_backup(&format!("before_v1.0.{}", i))
+                .unwrap()
+                .expect("file-backed db should produce backup");
+            assert!(path.exists());
+            last_backup = Some(path);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // Verify the newest backup opens cleanly as a valid SQLite DB
+        let newest = last_backup.unwrap();
+        let backup_conn = Connection::open(&newest).unwrap();
+        let min_ver: String = backup_conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = 'min_compatible_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(min_ver, APP_MIN_ROLLBACK_VERSION);
+        drop(backup_conn);
+
+        // Verify pruning retained exactly 5 backup files
+        let backups_dir = temp_dir.join("backups");
+        let count = std::fs::read_dir(&backups_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                name.starts_with("fstore_") && name.ends_with(".db")
+            })
+            .count();
+        assert_eq!(count, 5);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

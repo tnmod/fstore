@@ -147,3 +147,9 @@ INSERT OR IGNORE INTO exclusion_rules (rule_type, pattern, is_active) VALUES
     ('CODE_PREFIX', 'VN9', 1),
     ('CODE_PREFIX', 'P0', 1),
     ('CODE_PREFIX', 'ST', 1);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

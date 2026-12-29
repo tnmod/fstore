@@ -6,7 +6,7 @@ pub mod models;
 
 use tauri::Manager;
 
-use crate::commands::{config_cmd, history_cmd, import_cmd, reconcile_cmd, AppState};
+use crate::commands::{config_cmd, history_cmd, import_cmd, reconcile_cmd, updater_cmd, AppState};
 use crate::db::Database;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -51,6 +51,8 @@ pub fn run() {
             history_cmd::reopen_session_as_draft,
             history_cmd::reexport_session,
             history_cmd::reveal_in_explorer,
+            updater_cmd::list_app_releases,
+            updater_cmd::install_app_release,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

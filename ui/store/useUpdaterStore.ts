@@ -4,220 +4,328 @@ import { toast } from "sonner";
 import { isTauriRuntime } from "@/lib/tauri";
 import {
   FALLBACK_APP_VERSION,
-  checkForUpdate,
   getAppVersion,
+  installAppRelease,
+  listAppReleases,
   relaunchApp,
-  type Update,
+  type AppReleaseItem,
+  type ReleaseAction,
+  type ReleaseListResponse,
 } from "@/lib/updater";
 
-export type UpdaterStatus =
-  | "idle"
-  | "checking"
-  | "up-to-date"
-  | "available"
-  | "downloading"
-  | "installing"
-  | "error";
+export type InstallStatus = "idle" | "downloading" | "installing" | "error";
 
-let pendingUpdate: Update | null = null;
-
-function disposePendingUpdate() {
-  if (pendingUpdate) {
-    const prev = pendingUpdate;
-    pendingUpdate = null;
-    void prev.close().catch(() => undefined);
-  }
+function buildDevPreviewMockResponse(): ReleaseListResponse {
+  return {
+    currentVersion: "1.0.1",
+    latestVersion: "1.2.0",
+    hasUpdate: true,
+    rollbackFloorVersion: "1.0.0",
+    releases: [
+      {
+        tagName: "v1.2.0",
+        version: "1.2.0",
+        name: "fstore v1.2.0",
+        body: "- Bổ sung trình quản lý phiên bản & hạ cấp an toàn\n- Tự động sao lưu dữ liệu trước khi chuyển phiên bản\n- Tối ưu tốc độ đọc file Excel lớn",
+        publishedAt: "2026-12-30T01:00:00Z",
+        manifestUrl:
+          "https://github.com/tnmod/fstore/releases/download/v1.2.0/latest.json",
+        isLatest: true,
+        isCurrent: false,
+        action: "update",
+        canInstall: true,
+        blockedReason: null,
+      },
+      {
+        tagName: "v1.1.0",
+        version: "1.1.0",
+        name: "fstore v1.1.0",
+        body: "- Bổ sung cảnh báo chênh lệch xuất hủy bếp\n- Cải thiện hiển thị bảng đối chiếu trên màn hình nhỏ",
+        publishedAt: "2026-12-28T10:00:00Z",
+        manifestUrl:
+          "https://github.com/tnmod/fstore/releases/download/v1.1.0/latest.json",
+        isLatest: false,
+        isCurrent: false,
+        action: "select",
+        canInstall: true,
+        blockedReason: null,
+      },
+      {
+        tagName: "v1.0.1",
+        version: "1.0.1",
+        name: "fstore v1.0.1",
+        body: "- Sửa lỗi hiển thị ngày tháng kiểu Việt Nam",
+        publishedAt: "2026-12-26T08:00:00Z",
+        manifestUrl:
+          "https://github.com/tnmod/fstore/releases/download/v1.0.1/latest.json",
+        isLatest: false,
+        isCurrent: true,
+        action: "current",
+        canInstall: false,
+        blockedReason: null,
+      },
+      {
+        tagName: "v1.0.0",
+        version: "1.0.0",
+        name: "fstore v1.0.0",
+        body: "- Phiên bản phát hành chính thức đầu tiên",
+        publishedAt: "2026-12-25T08:00:00Z",
+        manifestUrl:
+          "https://github.com/tnmod/fstore/releases/download/v1.0.0/latest.json",
+        isLatest: false,
+        isCurrent: false,
+        action: "downgrade",
+        canInstall: true,
+        blockedReason: null,
+      },
+      {
+        tagName: "v0.9.0",
+        version: "0.9.0",
+        name: "fstore v0.9.0",
+        body: "- Bản thử nghiệm nội bộ",
+        publishedAt: "2026-12-20T08:00:00Z",
+        manifestUrl:
+          "https://github.com/tnmod/fstore/releases/download/v0.9.0/latest.json",
+        isLatest: false,
+        isCurrent: false,
+        action: "downgrade",
+        canInstall: false,
+        blockedReason:
+          "Không thể hạ cấp thấp hơn v1.0.0 vì dữ liệu đã thay đổi cấu trúc.",
+      },
+    ],
+  };
 }
 
 interface UpdaterState {
   currentVersion: string;
-  status: UpdaterStatus;
-  availableVersion: string | null;
-  releaseDate: string | null;
-  releaseNotes: string | null;
+  latestVersion: string | null;
+  hasUpdate: boolean;
+  rollbackFloorVersion: string;
+  releases: AppReleaseItem[];
+  isLoadingList: boolean;
+  listError: string | null;
+  dialogOpen: boolean;
+
+  installStatus: InstallStatus;
+  installingVersion: string | null;
+  installingAction: ReleaseAction | null;
+  installError: string | null;
   downloadedBytes: number;
   totalBytes: number | null;
   percent: number | null;
-  dialogOpen: boolean;
-  errorMessage: string | null;
 
   loadCurrentVersion: () => Promise<void>;
-  checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
-  downloadAndInstallUpdate: () => Promise<void>;
-  openDialog: () => void;
+  checkOnStartup: () => Promise<void>;
+  refreshReleases: () => Promise<void>;
+  openVersionModal: () => void;
   closeDialog: () => void;
+  installRelease: (item: AppReleaseItem) => Promise<void>;
+}
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === "string" && err.trim().length > 0) return err;
+  if (err instanceof Error && err.message.trim().length > 0) return err.message;
+  return fallback;
 }
 
 export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   currentVersion: FALLBACK_APP_VERSION,
-  status: "idle",
-  availableVersion: null,
-  releaseDate: null,
-  releaseNotes: null,
+  latestVersion: null,
+  hasUpdate: false,
+  rollbackFloorVersion: FALLBACK_APP_VERSION,
+  releases: [],
+  isLoadingList: false,
+  listError: null,
+  dialogOpen: false,
+
+  installStatus: "idle",
+  installingVersion: null,
+  installingAction: null,
+  installError: null,
   downloadedBytes: 0,
   totalBytes: null,
   percent: null,
-  dialogOpen: false,
-  errorMessage: null,
 
   loadCurrentVersion: async () => {
     const ver = await getAppVersion();
     set({ currentVersion: ver });
   },
 
-  checkForUpdates: async ({ silent = false } = {}) => {
-    const state = get();
-    if (
-      state.status === "checking" ||
-      state.status === "downloading" ||
-      state.status === "installing"
-    ) {
+  checkOnStartup: async () => {
+    if (!isTauriRuntime() || import.meta.env.DEV) {
+      return;
+    }
+    const { installStatus } = get();
+    if (installStatus === "downloading" || installStatus === "installing") {
       return;
     }
 
-    if (!silent && state.status === "available" && pendingUpdate) {
-      set({ dialogOpen: true });
-      return;
-    }
-
-    if (!isTauriRuntime()) {
-      if (!silent) {
-        toast.info(
-          "Tính năng cập nhật chỉ khả dụng trên ứng dụng cài đặt Windows.",
-        );
-      }
-      return;
-    }
-
-    if (silent && import.meta.env.DEV) {
-      return;
-    }
-
-    set({ status: "checking", errorMessage: null });
     try {
-      const update = await checkForUpdate();
-      if (update) {
-        disposePendingUpdate();
-        pendingUpdate = update;
-        const currentVer = get().currentVersion;
-        set({
-          status: "available",
-          availableVersion: update.version,
-          releaseDate: update.date ?? null,
-          releaseNotes: update.body ?? null,
-          downloadedBytes: 0,
-          totalBytes: null,
-          percent: null,
-          errorMessage: null,
-          dialogOpen: !silent,
+      const res = await listAppReleases();
+      set({
+        currentVersion: res.currentVersion,
+        latestVersion: res.latestVersion,
+        hasUpdate: res.hasUpdate,
+        rollbackFloorVersion: res.rollbackFloorVersion,
+        releases: res.releases,
+        listError: null,
+      });
+
+      if (res.hasUpdate && res.latestVersion) {
+        toast.info(`Đã có phiên bản mới v${res.latestVersion}`, {
+          description: `Đang dùng v${res.currentVersion}. Mở danh sách phiên bản để cập nhật.`,
+          duration: 8000,
+          action: {
+            label: "Xem phiên bản",
+            onClick: () => get().openVersionModal(),
+          },
         });
-        if (silent) {
-          toast.info(`Đã có phiên bản mới v${update.version}`, {
-            description: `Đang dùng v${currentVer}. Bấm để xem chi tiết và cập nhật.`,
-            duration: 8000,
-            action: {
-              label: "Xem chi tiết",
-              onClick: () => get().openDialog(),
-            },
-          });
-        }
-      } else {
-        disposePendingUpdate();
-        set({
-          status: "up-to-date",
-          availableVersion: null,
-          releaseDate: null,
-          releaseNotes: null,
-          errorMessage: null,
-        });
-        if (!silent) {
-          toast.success(
-            `Bạn đang dùng phiên bản mới nhất (v${get().currentVersion})`,
-          );
-        }
       }
     } catch {
-      if (silent) {
-        // Startup check must fail completely silently (offline, rate limit, or no release yet)
-        set({ status: "idle", errorMessage: null });
-        return;
-      }
-      const msg =
-        "Không thể kết nối máy chủ cập nhật. Vui lòng kiểm tra mạng và thử lại.";
-      set({ status: "error", errorMessage: msg });
-      toast.error(msg);
+      // Startup check must fail completely silently (offline, 404, or rate limit)
     }
   },
 
-  downloadAndInstallUpdate: async () => {
-    const update = pendingUpdate;
-    if (!update) return;
-    const state = get();
-    if (state.status === "downloading" || state.status === "installing") {
+  refreshReleases: async () => {
+    const { isLoadingList } = get();
+    if (isLoadingList) return;
+
+    if (!isTauriRuntime()) {
+      if (import.meta.env.DEV) {
+        const mock = buildDevPreviewMockResponse();
+        set({
+          currentVersion: mock.currentVersion,
+          latestVersion: mock.latestVersion,
+          hasUpdate: mock.hasUpdate,
+          rollbackFloorVersion: mock.rollbackFloorVersion,
+          releases: mock.releases,
+          isLoadingList: false,
+          listError: null,
+        });
+        return;
+      }
+      set({
+        isLoadingList: false,
+        listError:
+          "Tính năng quản lý phiên bản chỉ khả dụng trên ứng dụng cài đặt Windows.",
+      });
+      return;
+    }
+
+    set({ isLoadingList: true, listError: null });
+    try {
+      const res = await listAppReleases();
+      set({
+        currentVersion: res.currentVersion,
+        latestVersion: res.latestVersion,
+        hasUpdate: res.hasUpdate,
+        rollbackFloorVersion: res.rollbackFloorVersion,
+        releases: res.releases,
+        isLoadingList: false,
+        listError: null,
+      });
+    } catch (err) {
+      const msg = extractErrorMessage(
+        err,
+        "Không thể tải danh sách phiên bản. Vui lòng kiểm tra mạng và thử lại.",
+      );
+      set({
+        isLoadingList: false,
+        listError: msg,
+      });
+    }
+  },
+
+  openVersionModal: () => {
+    set({ dialogOpen: true });
+    const { installStatus } = get();
+    if (installStatus !== "downloading" && installStatus !== "installing") {
+      void get().refreshReleases();
+    }
+  },
+
+  closeDialog: () => {
+    const { installStatus } = get();
+    if (installStatus === "downloading" || installStatus === "installing") {
+      return;
+    }
+    set({
+      dialogOpen: false,
+      installError: null,
+      installStatus: installStatus === "error" ? "idle" : installStatus,
+    });
+  },
+
+  installRelease: async (item: AppReleaseItem) => {
+    const { installStatus } = get();
+    if (installStatus === "downloading" || installStatus === "installing") {
+      return;
+    }
+    if (!item.canInstall || item.action === "current") {
+      return;
+    }
+    if (!isTauriRuntime()) {
+      toast.info(
+        `Chế độ xem trước trình duyệt: không thể cài đặt v${item.version}.`,
+      );
       return;
     }
 
     set({
-      status: "downloading",
+      installStatus: "downloading",
+      installingVersion: item.version,
+      installingAction: item.action,
+      installError: null,
       downloadedBytes: 0,
       totalBytes: null,
       percent: null,
-      errorMessage: null,
     });
 
     try {
-      await update.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          const contentLen = event.data.contentLength;
+      await installAppRelease(item.version, item.manifestUrl, (event) => {
+        if (event.event === "started") {
           const total =
-            typeof contentLen === "number" && contentLen > 0 ? contentLen : null;
+            typeof event.contentLength === "number" && event.contentLength > 0
+              ? event.contentLength
+              : null;
           set({
-            status: "downloading",
+            installStatus: "downloading",
             downloadedBytes: 0,
             totalBytes: total,
             percent: total ? 0 : null,
           });
-        } else if (event.event === "Progress") {
-          const nextDownloaded = get().downloadedBytes + event.data.chunkLength;
-          const total = get().totalBytes;
+        } else if (event.event === "progress") {
+          const total = event.totalBytes ?? get().totalBytes;
           const pct =
             total && total > 0
-              ? Math.min(100, Math.round((nextDownloaded / total) * 100))
+              ? Math.min(100, Math.round((event.downloadedBytes / total) * 100))
               : null;
           set({
-            downloadedBytes: nextDownloaded,
+            downloadedBytes: event.downloadedBytes,
+            totalBytes: total,
             percent: pct,
           });
-        } else if (event.event === "Finished") {
+        } else if (event.event === "finished") {
           set({
-            status: "installing",
+            installStatus: "installing",
             percent: 100,
           });
         }
       });
 
-      disposePendingUpdate();
-      set({ status: "installing", percent: 100 });
+      set({ installStatus: "installing", percent: 100 });
       await relaunchApp();
-    } catch {
-      const msg =
-        "Không thể tải hoặc cài đặt bản cập nhật. Vui lòng kiểm tra mạng và thử lại.";
-      set({ status: "error", errorMessage: msg });
+    } catch (err) {
+      const msg = extractErrorMessage(
+        err,
+        "Không thể tải hoặc cài đặt phiên bản đã chọn. Vui lòng kiểm tra mạng và thử lại.",
+      );
+      set({
+        installStatus: "error",
+        installError: msg,
+      });
       toast.error(msg);
     }
-  },
-
-  openDialog: () => {
-    if (pendingUpdate || get().availableVersion) {
-      set({ dialogOpen: true });
-    }
-  },
-
-  closeDialog: () => {
-    const { status } = get();
-    if (status === "downloading" || status === "installing") {
-      return;
-    }
-    set({ dialogOpen: false });
   },
 }));

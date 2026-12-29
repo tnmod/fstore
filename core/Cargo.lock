@@ -1073,7 +1073,10 @@ version = "1.0.0"
 dependencies = [
  "calamine",
  "chrono",
+ "reqwest",
  "rusqlite",
+ "rustls",
+ "semver",
  "serde",
  "serde_json",
  "tauri",
@@ -1083,6 +1086,7 @@ dependencies = [
  "tauri-plugin-updater",
  "thiserror 2.0.27",
  "umya-spreadsheet",
+ "url",
  "zip 8.6.0",
 ]
 

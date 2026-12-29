@@ -17,7 +17,7 @@ function App() {
   const loadLatestDraft = useReconcileStore((s) => s.loadLatestDraft);
   const initThemeListener = useThemeStore((s) => s.initThemeListener);
   const loadCurrentVersion = useUpdaterStore((s) => s.loadCurrentVersion);
-  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
+  const checkOnStartup = useUpdaterStore((s) => s.checkOnStartup);
 
   useEffect(() => {
     const cleanupTheme = initThemeListener();
@@ -26,9 +26,9 @@ function App() {
     void loadCurrentVersion();
     const timer = window.setTimeout(() => {
       if (!import.meta.env.DEV) {
-        void checkForUpdates({ silent: true });
+        void checkOnStartup();
       }
-    }, 3000);
+    }, 2500);
     return () => {
       window.clearTimeout(timer);
       cleanupTheme();
@@ -38,7 +38,7 @@ function App() {
     loadConfig,
     loadLatestDraft,
     loadCurrentVersion,
-    checkForUpdates,
+    checkOnStartup,
   ]);
 
   return (

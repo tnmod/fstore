@@ -72,13 +72,14 @@ export function Sidebar() {
   const { theme, setTheme, resolvedTheme, systemTheme, toggleTheme } =
     useThemeStore();
   const currentVersion = useUpdaterStore((s) => s.currentVersion);
-  const updaterStatus = useUpdaterStore((s) => s.status);
-  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
+  const hasUpdate = useUpdaterStore((s) => s.hasUpdate);
+  const latestVersion = useUpdaterStore((s) => s.latestVersion);
+  const isLoadingList = useUpdaterStore((s) => s.isLoadingList);
+  const installStatus = useUpdaterStore((s) => s.installStatus);
+  const openVersionModal = useUpdaterStore((s) => s.openVersionModal);
   const isUpdaterBusy =
-    updaterStatus === "checking" ||
-    updaterStatus === "downloading" ||
-    updaterStatus === "installing";
-  const hasUpdate = updaterStatus === "available";
+    installStatus === "downloading" || installStatus === "installing";
+  const isChecking = isLoadingList && !isUpdaterBusy;
 
   return (
     <aside
@@ -298,15 +299,20 @@ export function Sidebar() {
               <button
                 type="button"
                 disabled={isUpdaterBusy}
-                onClick={() => void checkForUpdates({ silent: false })}
+                onClick={openVersionModal}
                 className={cn(
-                  "relative inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-[color,background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60",
+                  "relative inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-[color,background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60",
                   hasUpdate
-                    ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
                     : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted",
                 )}
+                title={
+                  hasUpdate && latestVersion
+                    ? `Có phiên bản mới v${latestVersion}. Bấm để xem danh sách phiên bản.`
+                    : "Mở danh sách phiên bản ứng dụng"
+                }
               >
-                {isUpdaterBusy ? (
+                {isUpdaterBusy || isChecking ? (
                   <Loader2
                     strokeWidth={1.75}
                     aria-hidden="true"
@@ -319,12 +325,15 @@ export function Sidebar() {
                     className="size-2.5"
                   />
                 )}
-                <span>{hasUpdate ? "Có bản mới" : "Cập nhật"}</span>
+                <span>Cập nhật</span>
                 {hasUpdate ? (
                   <span
-                    aria-hidden="true"
-                    className="size-1.5 rounded-full bg-emerald-500 shrink-0"
-                  />
+                    aria-label="Có bản cập nhật mới"
+                    className="relative flex size-2 shrink-0"
+                  >
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full size-2 bg-emerald-500" />
+                  </span>
                 ) : null}
               </button>
             </div>
@@ -336,11 +345,16 @@ export function Sidebar() {
                 <button
                   type="button"
                   disabled={isUpdaterBusy}
-                  onClick={() => void checkForUpdates({ silent: false })}
-                  aria-label="Kiểm tra cập nhật"
-                  className="relative size-8 mx-auto rounded-md border border-border bg-card hover:bg-muted flex items-center justify-center text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60"
+                  onClick={openVersionModal}
+                  aria-label="Cập nhật"
+                  className={cn(
+                    "relative size-8 mx-auto rounded-md border bg-card hover:bg-muted flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60",
+                    hasUpdate
+                      ? "border-emerald-400 text-emerald-600 dark:border-emerald-700 dark:text-emerald-400"
+                      : "border-border text-foreground",
+                  )}
                 >
-                  {isUpdaterBusy ? (
+                  {isUpdaterBusy || isChecking ? (
                     <Loader2
                       strokeWidth={1.75}
                       aria-hidden="true"
@@ -356,15 +370,18 @@ export function Sidebar() {
                   {hasUpdate ? (
                     <span
                       aria-label="Có bản cập nhật mới"
-                      className="absolute top-1 right-1 size-1.5 rounded-full bg-emerald-500 ring-2 ring-card"
-                    />
+                      className="absolute top-0.5 right-0.5 flex size-2"
+                    >
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full size-2 bg-emerald-500 ring-1 ring-card" />
+                    </span>
                   ) : null}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">
-                {hasUpdate
-                  ? `Có bản cập nhật mới (v${currentVersion})`
-                  : `Kiểm tra cập nhật (v${currentVersion})`}
+                {hasUpdate && latestVersion
+                  ? `Có bản mới v${latestVersion} (đang dùng v${currentVersion})`
+                  : `Cập nhật (v${currentVersion})`}
               </TooltipContent>
             </Tooltip>
             <Tooltip>

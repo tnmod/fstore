@@ -1,9 +1,15 @@
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
-  ArrowRight,
+  ArrowDownToLine,
+  ChevronDown,
+  ChevronUp,
   Download,
+  History,
   Loader2,
-  Sparkles,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -17,36 +23,83 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatMb, formatReleaseDateVn } from "@/lib/updater";
+import { cn } from "@/lib/utils";
+import {
+  formatMb,
+  formatReleaseDateVn,
+  type AppReleaseItem,
+  type ReleaseAction,
+} from "@/lib/updater";
 import { useUpdaterStore } from "@/store/useUpdaterStore";
+
+function getInstallingLabel(
+  action: ReleaseAction | null,
+  version: string | null,
+): string {
+  const v = version ? `v${version}` : "phiên bản mới";
+  if (action === "downgrade") return `Đang hạ cấp xuống ${v}`;
+  if (action === "select") return `Đang chuyển sang ${v}`;
+  return `Đang cập nhật lên ${v}`;
+}
 
 export function UpdateDialog() {
   const dialogOpen = useUpdaterStore((s) => s.dialogOpen);
   const currentVersion = useUpdaterStore((s) => s.currentVersion);
-  const availableVersion = useUpdaterStore((s) => s.availableVersion);
-  const releaseDate = useUpdaterStore((s) => s.releaseDate);
-  const releaseNotes = useUpdaterStore((s) => s.releaseNotes);
-  const status = useUpdaterStore((s) => s.status);
+  const latestVersion = useUpdaterStore((s) => s.latestVersion);
+  const hasUpdate = useUpdaterStore((s) => s.hasUpdate);
+  const rollbackFloorVersion = useUpdaterStore((s) => s.rollbackFloorVersion);
+  const releases = useUpdaterStore((s) => s.releases);
+  const isLoadingList = useUpdaterStore((s) => s.isLoadingList);
+  const listError = useUpdaterStore((s) => s.listError);
+
+  const installStatus = useUpdaterStore((s) => s.installStatus);
+  const installingVersion = useUpdaterStore((s) => s.installingVersion);
+  const installingAction = useUpdaterStore((s) => s.installingAction);
+  const installError = useUpdaterStore((s) => s.installError);
   const downloadedBytes = useUpdaterStore((s) => s.downloadedBytes);
   const totalBytes = useUpdaterStore((s) => s.totalBytes);
   const percent = useUpdaterStore((s) => s.percent);
-  const errorMessage = useUpdaterStore((s) => s.errorMessage);
-  const downloadAndInstallUpdate = useUpdaterStore(
-    (s) => s.downloadAndInstallUpdate,
-  );
+
+  const refreshReleases = useUpdaterStore((s) => s.refreshReleases);
+  const installRelease = useUpdaterStore((s) => s.installRelease);
   const closeDialog = useUpdaterStore((s) => s.closeDialog);
 
-  const isBusy = status === "downloading" || status === "installing";
-  const formattedDate = formatReleaseDateVn(releaseDate);
+  const [expandedVersion, setExpandedVersion] = useState<string | null>(null);
+  const [confirmDowngradeVersion, setConfirmDowngradeVersion] = useState<
+    string | null
+  >(null);
+
+  const isBusy =
+    installStatus === "downloading" || installStatus === "installing";
+
+  useEffect(() => {
+    if (!dialogOpen) {
+      setConfirmDowngradeVersion(null);
+      return;
+    }
+    if (hasUpdate && latestVersion) {
+      setExpandedVersion((prev) => prev ?? latestVersion);
+    }
+  }, [dialogOpen, hasUpdate, latestVersion]);
 
   const progressText =
-    status === "installing"
+    installStatus === "installing"
       ? "Đang cài đặt và khởi động lại…"
       : totalBytes && totalBytes > 0
         ? `${formatMb(downloadedBytes)} / ${formatMb(totalBytes)}`
         : downloadedBytes > 0
           ? `Đã tải ${formatMb(downloadedBytes)}`
           : "Đang bắt đầu tải…";
+
+  const handleActionClick = (item: AppReleaseItem) => {
+    if (!item.canInstall || isBusy) return;
+    if (item.action === "downgrade") {
+      setConfirmDowngradeVersion(item.version);
+      return;
+    }
+    setConfirmDowngradeVersion(null);
+    void installRelease(item);
+  };
 
   return (
     <Dialog
@@ -66,71 +119,65 @@ export function UpdateDialog() {
         onInteractOutside={(e) => {
           if (isBusy) e.preventDefault();
         }}
-        className="sm:max-w-md"
+        className="sm:max-w-lg gap-3.5"
       >
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="size-7 rounded-md border border-border bg-muted flex items-center justify-center shrink-0"
-            >
-              <Sparkles strokeWidth={1.75} className="size-3.5 text-foreground" />
-            </span>
-            <div className="min-w-0">
-              <DialogTitle>Có bản cập nhật mới</DialogTitle>
-              <DialogDescription>
-                {formattedDate
-                  ? `Phát hành ngày ${formattedDate}`
-                  : "Phiên bản mới đã sẵn sàng để cài đặt."}
-              </DialogDescription>
+        <DialogHeader className="pr-6">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                aria-hidden="true"
+                className="size-8 rounded-md border border-border bg-muted flex items-center justify-center shrink-0"
+              >
+                <History
+                  strokeWidth={1.75}
+                  className="size-4 text-foreground"
+                />
+              </span>
+              <div className="min-w-0">
+                <DialogTitle className="text-[15px]">
+                  Phiên bản ứng dụng
+                </DialogTitle>
+                <DialogDescription className="text-xs font-mono tabular-nums mt-0.5">
+                  Đang dùng v{currentVersion}
+                  {latestVersion ? ` · Mới nhất v${latestVersion}` : ""}
+                </DialogDescription>
+              </div>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-7 shrink-0"
+              disabled={isLoadingList || isBusy}
+              onClick={() => void refreshReleases()}
+              title="Làm mới danh sách phiên bản"
+              aria-label="Làm mới danh sách phiên bản"
+            >
+              <RefreshCw
+                strokeWidth={1.75}
+                className={cn("size-3.5", isLoadingList && "animate-spin")}
+              />
+            </Button>
           </div>
         </DialogHeader>
 
-        {/* Version transition strip */}
-        <div className="rounded-md border border-border bg-background px-3 py-2 flex items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">Phiên bản</span>
-          <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums">
-            <Badge variant="outline" className="font-mono font-normal">
-              v{currentVersion}
-            </Badge>
-            <ArrowRight
-              strokeWidth={1.75}
-              aria-hidden="true"
-              className="size-3 text-muted-foreground"
-            />
-            <Badge className="font-mono font-semibold bg-foreground text-background hover:bg-foreground">
-              v{availableVersion ?? "?"}
-            </Badge>
-          </div>
-        </div>
-
-        {/* Changelog */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-muted-foreground">
-            Nội dung thay đổi
-          </div>
-          <div className="max-h-44 overflow-y-auto rounded-md border border-border bg-background px-3 py-2.5 text-xs text-foreground whitespace-pre-wrap leading-relaxed">
-            {releaseNotes?.trim()
-              ? releaseNotes.trim()
-              : "Cải thiện hiệu năng và sửa một số lỗi nhỏ."}
-          </div>
-        </div>
-
-        {/* Progress Bar */}
+        {/* Active download/install banner */}
         {isBusy ? (
-          <div className="space-y-1.5" aria-live="polite">
-            <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
-              <span className="text-muted-foreground inline-flex items-center gap-1.5">
+          <div
+            aria-live="polite"
+            className="rounded-md border border-border bg-muted/40 px-3 py-2.5 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-foreground inline-flex items-center gap-1.5">
                 <Loader2
                   strokeWidth={1.75}
                   aria-hidden="true"
-                  className="size-3 animate-spin"
+                  className="size-3.5 animate-spin"
                 />
-                {progressText}
+                {getInstallingLabel(installingAction, installingVersion)}
               </span>
               {percent != null ? (
-                <span className="font-mono font-semibold text-foreground">
+                <span className="font-mono font-semibold tabular-nums text-foreground">
                   {percent}%
                 </span>
               ) : null}
@@ -145,45 +192,262 @@ export function UpdateDialog() {
                 style={percent != null ? { width: `${percent}%` } : undefined}
               />
             </div>
-            <p className="text-[10px] text-muted-foreground">
-              Vui lòng giữ nguyên cửa sổ cho đến khi ứng dụng tự khởi động lại.
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+              <span>{progressText}</span>
+              <span>Không đóng cửa sổ</span>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Dữ liệu đã được sao lưu tự động. Vui lòng giữ nguyên cửa sổ cho
+              đến khi ứng dụng tự khởi động lại.
             </p>
           </div>
         ) : null}
 
-        {status === "error" && errorMessage ? (
+        {installStatus === "error" && installError ? (
           <Alert variant="destructive">
             <AlertCircle strokeWidth={1.75} aria-hidden="true" />
-            <AlertDescription>{errorMessage}</AlertDescription>
+            <AlertDescription>{installError}</AlertDescription>
           </Alert>
         ) : null}
 
-        <DialogFooter>
+        {/* Version List */}
+        {isLoadingList && releases.length === 0 ? (
+          <div className="space-y-2 py-1" aria-label="Đang tải danh sách">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="h-16 rounded-md border border-border bg-muted/40 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : listError && releases.length === 0 ? (
+          <div className="rounded-md border border-border bg-background px-4 py-5 space-y-3 text-center">
+            <AlertCircle
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="size-5 text-muted-foreground mx-auto"
+            />
+            <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+              {listError}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void refreshReleases()}
+            >
+              <RefreshCw strokeWidth={1.75} className="size-3.5" />
+              Thử lại
+            </Button>
+          </div>
+        ) : releases.length === 0 ? (
+          <div className="rounded-md border border-border bg-background px-4 py-6 text-center text-xs text-muted-foreground">
+            Chưa có phiên bản phát hành nào trên máy chủ cập nhật.
+          </div>
+        ) : (
+          <div className="max-h-[380px] overflow-y-auto pr-1 space-y-2">
+            {listError ? (
+              <Alert variant="destructive" className="py-2">
+                <AlertCircle strokeWidth={1.75} aria-hidden="true" />
+                <AlertDescription className="text-[11px]">
+                  {listError}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            {releases.map((item) => {
+              const formattedDate = formatReleaseDateVn(item.publishedAt);
+              const isExpanded = expandedVersion === item.version;
+              const isConfirming = confirmDowngradeVersion === item.version;
+              const hasNotes = item.body.trim().length > 0;
+              const isDowngradeBlocked =
+                item.action === "downgrade" && !item.canInstall;
+
+              return (
+                <div
+                  key={item.version}
+                  className={cn(
+                    "rounded-md border bg-background transition-colors",
+                    item.isCurrent
+                      ? "border-foreground/30 bg-muted/20"
+                      : item.isLatest && item.action === "update"
+                        ? "border-emerald-300/90 dark:border-emerald-800/80"
+                        : "border-border",
+                  )}
+                >
+                  <div className="px-3 py-2.5 flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                          v{item.version}
+                        </span>
+                        {item.isLatest ? (
+                          <Badge className="h-4 px-1.5 text-[10px] font-medium bg-emerald-600 text-white hover:bg-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border dark:border-emerald-800">
+                            Mới nhất
+                          </Badge>
+                        ) : null}
+                        {item.isCurrent ? (
+                          <Badge
+                            variant="outline"
+                            className="h-4 px-1.5 text-[10px] font-medium"
+                          >
+                            Đang dùng
+                          </Badge>
+                        ) : null}
+                        {formattedDate ? (
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {formattedDate}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {isDowngradeBlocked && item.blockedReason ? (
+                        <p className="text-[11px] text-muted-foreground leading-snug">
+                          {item.blockedReason}
+                        </p>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedVersion(isExpanded ? null : item.version)
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 rounded"
+                      >
+                        {isExpanded ? (
+                          <ChevronUp strokeWidth={1.75} className="size-3" />
+                        ) : (
+                          <ChevronDown strokeWidth={1.75} className="size-3" />
+                        )}
+                        <span>{isExpanded ? "Ẩn" : "Xem thay đổi"}</span>
+                      </button>
+                    </div>
+
+                    {/* Exact required action labels */}
+                    <div className="shrink-0 pt-0.5">
+                      {item.action === "current" ? (
+                        <Badge
+                          variant="secondary"
+                          className="font-normal text-[11px] px-2 h-7"
+                        >
+                          Đang dùng
+                        </Badge>
+                      ) : item.action === "update" ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => handleActionClick(item)}
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          <Download strokeWidth={1.75} className="size-3" />
+                          Cập nhật
+                        </Button>
+                      ) : item.action === "select" ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => handleActionClick(item)}
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          Chọn
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isBusy || !item.canInstall}
+                          onClick={() => handleActionClick(item)}
+                          className="h-7 px-2.5 text-xs"
+                          title={item.blockedReason ?? undefined}
+                        >
+                          {item.canInstall ? (
+                            <ArrowDownToLine
+                              strokeWidth={1.75}
+                              className="size-3"
+                            />
+                          ) : (
+                            <Lock strokeWidth={1.75} className="size-3" />
+                          )}
+                          Hạ cấp
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Inline Downgrade Confirmation */}
+                  {isConfirming && !isBusy ? (
+                    <div className="mx-3 mb-2.5 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--diff-surplus-fg)] leading-snug">
+                        Sao lưu dữ liệu và hạ cấp xuống{" "}
+                        <strong className="font-mono tabular-nums">
+                          v{item.version}
+                        </strong>
+                        ?
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() => setConfirmDowngradeVersion(null)}
+                        >
+                          Hủy
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() => {
+                            setConfirmDowngradeVersion(null);
+                            void installRelease(item);
+                          }}
+                        >
+                          Xác nhận
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Expandable Release Notes */}
+                  {isExpanded ? (
+                    <div className="border-t border-border px-3 py-2 bg-muted/20 text-[11px] text-foreground whitespace-pre-wrap leading-relaxed">
+                      {hasNotes
+                        ? item.body.trim()
+                        : "Cải thiện hiệu năng và sửa một số lỗi nhỏ."}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <DialogFooter className="sm:justify-between items-center gap-2 border-t border-border pt-2.5">
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground leading-tight">
+            <ShieldCheck
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="size-3.5 shrink-0"
+            />
+            <span>
+              Tự động sao lưu dữ liệu trước khi đổi phiên bản · Hỗ trợ hạ cấp từ{" "}
+              <span className="font-mono tabular-nums">
+                v{rollbackFloorVersion}
+              </span>
+            </span>
+          </span>
           <Button
+            type="button"
             variant="outline"
+            size="sm"
             disabled={isBusy}
             onClick={closeDialog}
           >
-            Để sau
-          </Button>
-          <Button
-            disabled={isBusy}
-            onClick={() => void downloadAndInstallUpdate()}
-          >
-            {isBusy ? (
-              <Loader2
-                strokeWidth={1.75}
-                aria-hidden="true"
-                className="animate-spin"
-              />
-            ) : (
-              <Download strokeWidth={1.75} aria-hidden="true" />
-            )}
-            {status === "installing"
-              ? "Đang cài đặt…"
-              : status === "downloading"
-                ? "Đang tải về…"
-                : "Cập nhật ngay"}
+            Đóng
           </Button>
         </DialogFooter>
       </DialogContent>
