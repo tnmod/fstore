@@ -1,6 +1,6 @@
 [package]
 name = "fstore"
-version = "0.1.0"
+version = "1.0.0"
 description = "fstore desktop app"
 authors = ["you"]
 edition = "2021"
