@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Duration, NaiveDate};
 use thiserror::Error;
-use umya_spreadsheet::helper::coordinate::string_from_column_index;
+use umya_spreadsheet::helper::coordinate::{column_index_from_string, string_from_column_index};
 use umya_spreadsheet::structs::{HorizontalAlignmentValues, PatternValues, VerticalAlignmentValues};
 use umya_spreadsheet::Worksheet;
 use zip::write::SimpleFileOptions;
@@ -112,7 +112,124 @@ fn parse_excel_serial_opt(serial: f64) -> Option<NaiveDate> {
         return None;
     }
     let base = NaiveDate::from_ymd_opt(1899, 12, 30)?;
-    base.checked_add_signed(Duration::days(serial.round() as i64))
+    base.checked_add_signed(Duration::days((serial + 1e-6).floor() as i64))
+}
+
+fn parse_cell_coord(cell_ref: &str) -> Option<(u32, u32)> {
+    let trimmed = cell_ref.trim().replace('$', "");
+    let letters: String = trimmed.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    let digits: String = trimmed.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
+    if letters.is_empty() || digits.is_empty() {
+        return None;
+    }
+    let col = column_index_from_string(&letters);
+    let row = digits.parse::<u32>().ok()?;
+    (col >= 1 && row >= 1).then_some((col, row))
+}
+
+fn parse_merge_bounds(range: &str) -> Option<(u32, u32, u32, u32)> {
+    let mut parts = range.split(':');
+    let start = parse_cell_coord(parts.next()?)?;
+    let end = parts.next().and_then(parse_cell_coord).unwrap_or(start);
+    Some((
+        start.0.min(end.0),
+        start.1.min(end.1),
+        start.0.max(end.0),
+        start.1.max(end.1),
+    ))
+}
+
+fn cell_has_content(ws: &Worksheet, col: u32, row: u32) -> bool {
+    if !ws.value((col, row)).trim().is_empty() {
+        return true;
+    }
+    ws.cell((col, row))
+        .map(|c| !c.formula().trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn has_non_empty_trailing_content(ws: &Worksheet, from_col: u32, max_col: u32) -> bool {
+    let max_row = ws.highest_row();
+    for c in from_col..=max_col {
+        for r in 1..=max_row {
+            if cell_has_content(ws, c, r) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_merge_range_empty(ws: &Worksheet, c1: u32, r1: u32, c2: u32, r2: u32) -> bool {
+    for c in c1..=c2 {
+        for r in r1..=r2 {
+            if cell_has_content(ws, c, r) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn prune_empty_merges_from_col(ws: &mut Worksheet, from_col: u32) {
+    let keep: Vec<String> = ws
+        .merge_cells()
+        .iter()
+        .filter_map(|m| {
+            let rng = m.range();
+            let keep_it = match parse_merge_bounds(&rng) {
+                Some((c1, r1, c2, r2)) => !(c1 >= from_col && is_merge_range_empty(ws, c1, r1, c2, r2)),
+                None => true,
+            };
+            keep_it.then_some(rng)
+        })
+        .collect();
+    ws.merge_cells_mut().clear();
+    for rng in keep {
+        ws.add_merge_cells(rng);
+    }
+}
+
+fn ensure_day_block_merges(ws: &mut Worksheet, start_col: u32) {
+    let end_col = start_col + 5;
+    let keep: Vec<String> = ws
+        .merge_cells()
+        .iter()
+        .filter_map(|m| {
+            let rng = m.range();
+            let overlaps_header = match parse_merge_bounds(&rng) {
+                Some((c1, r1, c2, r2)) => {
+                    let row_ov = r1 <= 2 && r2 >= 1;
+                    let col_ov = c1 <= end_col && c2 >= start_col;
+                    row_ov && col_ov
+                }
+                None => false,
+            };
+            (!overlaps_header).then_some(rng)
+        })
+        .collect();
+    ws.merge_cells_mut().clear();
+    for rng in keep {
+        ws.add_merge_cells(rng);
+    }
+    let c1 = string_from_column_index(start_col);
+    let c2 = string_from_column_index(start_col + 1);
+    let c6 = string_from_column_index(end_col);
+    ws.add_merge_cells(format!("{c1}1:{c6}1"));
+    ws.add_merge_cells(format!("{c2}2:{c6}2"));
+}
+
+fn clone_header_font(ws: &Worksheet, sample_col: Option<u32>, row: u32) -> (String, f64, bool) {
+    if let Some(col) = sample_col {
+        if let Some(f) = ws.cell((col, row)).and_then(|c| c.style().font()) {
+            let name = f.name().trim();
+            let size = f.size();
+            if !name.is_empty() && size > 0.0 {
+                return (name.to_string(), size, true);
+            }
+        }
+    }
+    ("Calibri".to_string(), 11.0, true)
 }
 
 fn ws_parse_date(ws: &Worksheet, col: u32, row: u32, fallback_year: i32) -> Option<NaiveDate> {
@@ -395,18 +512,19 @@ fn write_day_block_headers(
     prev_date: NaiveDate,
     add_merges: bool,
 ) {
-    let c1 = string_from_column_index(start_col);
-    let c2 = string_from_column_index(start_col + 1);
-    let c6 = string_from_column_index(start_col + 5);
+    let prev_sample_base = (start_col >= 16).then(|| start_col - 6);
+    let (r1_name, r1_size, r1_bold) = clone_header_font(ws, prev_sample_base, 1);
 
     ws.cell_mut((start_col, 1))
         .set_value(rec_date.format("%d/%m/%Y").to_string());
     set_solid_fill(ws, (start_col, 1), ARGB_MISSING_RED);
-    ws.style_mut((start_col, 1)).font_mut().set_bold(true);
-    set_center(ws, (start_col, 1));
-    if add_merges {
-        ws.add_merge_cells(format!("{c1}1:{c6}1"));
+    {
+        let f = ws.style_mut((start_col, 1)).font_mut();
+        f.set_name(&r1_name);
+        f.set_size(r1_size);
+        f.set_bold(r1_bold);
     }
+    set_center(ws, (start_col, 1));
 
     ws.cell_mut((start_col, 2))
         .set_value_number(date_to_excel_serial(prev_date));
@@ -423,8 +541,9 @@ fn write_day_block_headers(
         .set_format_code("d-mmm");
     set_solid_fill(ws, (start_col + 1, 2), ARGB_HEADER_DATE);
     set_center(ws, (start_col + 1, 2));
+
     if add_merges {
-        ws.add_merge_cells(format!("{c2}2:{c6}2"));
+        ensure_day_block_merges(ws, start_col);
     }
 
     let titles = [
@@ -437,13 +556,28 @@ fn write_day_block_headers(
     ];
     for (idx, (title, color)) in titles.iter().enumerate() {
         let col = start_col + idx as u32;
+        let sample_col = prev_sample_base.map(|b| b + idx as u32);
+        let (r3_name, r3_size, r3_bold) = clone_header_font(ws, sample_col, 3);
+        let (r4_name, r4_size, r4_bold) = clone_header_font(ws, sample_col, 4);
+
         ws.cell_mut((col, 3)).set_value(*title);
         set_solid_fill(ws, (col, 3), color);
-        ws.style_mut((col, 3)).font_mut().set_bold(true);
+        {
+            let f = ws.style_mut((col, 3)).font_mut();
+            f.set_name(&r3_name);
+            f.set_size(r3_size);
+            f.set_bold(r3_bold);
+        }
         set_center(ws, (col, 3));
 
         ws.cell_mut((col, 4)).set_value("quantity");
         set_solid_fill(ws, (col, 4), if idx == 5 { ARGB_HEADER_SUB } else { color });
+        {
+            let f = ws.style_mut((col, 4)).font_mut();
+            f.set_name(&r4_name);
+            f.set_size(r4_size);
+            f.set_bold(r4_bold);
+        }
         set_center(ws, (col, 4));
     }
 }
@@ -467,7 +601,14 @@ fn write_row_values(ws: &mut Worksheet, start_col: u32, row_idx: u32, row: &Reco
         .set_value_number(row.closing_final);
 
     let formula = format!("{c1}{row_idx}+{c2}{row_idx}-{c3}{row_idx}-{c4}{row_idx}-{c5}{row_idx}");
-    ws.cell_mut((start_col + 5, row_idx)).set_formula(formula);
+    let clean_diff = if row.diff.abs() < 1e-9 {
+        0.0
+    } else {
+        (row.diff * 1e6).round() / 1e6
+    };
+    ws.cell_mut((start_col + 5, row_idx))
+        .set_formula(formula)
+        .set_formula_result_number(clean_diff);
 
     // Highlight overridden cells in soft readable orange #F4B084 (ARGB FFF4B084);
     // explicitly reset fill when overwriting a cell that is no longer overridden.
@@ -679,12 +820,21 @@ pub fn export_mode_a_append(req: &ModeAExportRequest) -> Result<ExportResult, Ex
             if let (Some(existing), ExistingDatePolicy::Overwrite) =
                 (matching_existing_start, req.existing_date_policy)
             {
-                (existing, false)
+                // Never shift/insert columns on overwrite; prune any stray completely empty merges
+                // strictly beyond the rightmost real day block (real note columns like GB are kept).
+                prune_empty_merges_from_col(ws, last_day_end_col + 1);
+                (existing, true)
             } else {
                 let target_start = last_day_end_col + 1;
-                if max_col > last_day_end_col {
+                if max_col >= target_start
+                    && has_non_empty_trailing_content(ws, target_start, max_col)
+                {
                     let start_letter = string_from_column_index(target_start);
                     ws.insert_new_column(&start_letter, 6);
+                } else {
+                    // Cleared template (e.g. user pressed Delete on FV:GA leaving empty merges/styles):
+                    // drop those empty trailing merges instead of shifting them to GB1:GG1!
+                    prune_empty_merges_from_col(ws, target_start);
                 }
                 (target_start, true)
             };

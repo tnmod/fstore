@@ -412,3 +412,213 @@ fn test_mode_a_allow_overwrite_source_preserves_external_links() {
     );
     let _ = std::fs::remove_file(&temp_wb);
 }
+
+#[test]
+fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
+    use calamine::Data;
+
+    let src_output = example_dir().join("input/OUTPUT_PHIẾU CHÊNH LỆCH SP BÁN.xlsx");
+    assert!(src_output.exists(), "missing {}", src_output.display());
+
+    // Build rows matching the 142 Master items from FV:GA (with prev=1.. etc. -> known diff)
+    let preview = preview_master_workbook(&src_output, Some("THÁNG 12")).unwrap();
+    let dec27_block = preview
+        .day_blocks
+        .iter()
+        .find(|b| b.date.as_deref() == Some("2026-12-27"))
+        .unwrap();
+    let raw_rows = read_master_sheet(&src_output, "THÁNG 12", dec27_block.start_col).unwrap();
+    assert_eq!(raw_rows.len(), 142);
+
+    let core = run_reconcile_core(&ReconcileInputs {
+        master_rows: raw_rows
+            .into_iter()
+            .map(|m| MasterInputRow {
+                item_id: m.item_id,
+                item_name: m.item_name,
+                unit_id: m.unit_id,
+                product_group: None,
+                prev_stock: m.prev_stock,
+                excel_row_index: Some(m.excel_row_index),
+                is_new_master_item: false,
+            })
+            .collect(),
+        ..Default::default()
+    });
+
+    // 1. Overwrite existing 28/12/2026 block (FV:GA, max_col=183, 60 merges)
+    let out_overwrite =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test_overwrite_28.xlsx");
+    let res_ow = export_mode_a_append(&ModeAExportRequest {
+        source_path: src_output.clone(),
+        output_path: out_overwrite.clone(),
+        sheet_name: "THÁNG 12".to_string(),
+        reconcile_date: "2026-12-28".to_string(),
+        prev_date_label: Some("2026-12-27".to_string()),
+        existing_date_policy: ExistingDatePolicy::Overwrite,
+        write_note_lech: false,
+        allow_overwrite_source: false,
+        rows: core.rows.clone(),
+        discrepancy_logs: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(res_ow.written_col_range, "FV:GA");
+
+    {
+        let book = umya_spreadsheet::reader::xlsx::read(&out_overwrite).unwrap();
+        let ws = book.sheet_by_name("THÁNG 12").unwrap();
+        assert_eq!(ws.highest_column(), 183, "Overwrite must stay at GA (183)");
+        let merges: Vec<String> = ws.merge_cells().iter().map(|m| m.range()).collect();
+        assert_eq!(merges.len(), 60, "Overwrite must keep exactly 60 merges, got: {merges:?}");
+        assert!(
+            !merges.iter().any(|m| m.starts_with("GB") || m.starts_with("GC")),
+            "No stray GB/GC merges allowed on overwrite: {merges:?}"
+        );
+        // Verify Row 4 font is Calibri 11 Bold
+        for col in 178u32..=183u32 {
+            let f = ws.cell((col, 4)).unwrap().style().font().unwrap();
+            assert_eq!(f.name(), "Calibri", "col {col} row 4 font name");
+            assert_eq!(f.size(), 11.0, "col {col} row 4 font size");
+            assert!(f.bold(), "col {col} row 4 must be bold");
+        }
+    }
+
+    // Verify GA5 formula AND cached numeric result via calamine
+    {
+        let mut wb: Xlsx<_> = open_workbook(&out_overwrite).unwrap();
+        let formulas = wb.worksheet_formula("THÁNG 12").unwrap();
+        assert_eq!(
+            formulas.get_value((4, 182)).map(|s| s.as_str()),
+            Some("FV5+FW5-FX5-FY5-FZ5")
+        );
+        let vals = wb.worksheet_range("THÁNG 12").unwrap();
+        let expected_diff = core.rows[0].diff;
+        match vals.get_value((4, 182)) {
+            Some(Data::Float(v)) => assert!((v - expected_diff).abs() < 1e-6),
+            Some(Data::Int(v)) => assert!(((*v as f64) - expected_diff).abs() < 1e-6),
+            other => panic!("Expected cached numeric result in GA5, got: {other:?}"),
+        }
+    }
+
+    // 2. Pre-cleared template (simulate user pressing Delete on FV:GA leaving styles & empty merges)
+    let cleared_tpl =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test_cleared_tpl_28.xlsx");
+    {
+        let mut book = umya_spreadsheet::reader::xlsx::read(&src_output).unwrap();
+        {
+            let ws = book.sheet_by_name_mut("THÁNG 12").unwrap();
+            let max_r = ws.highest_row();
+            for col in 178u32..=183u32 {
+                for r in 1..=max_r {
+                    ws.cell_mut((col, r)).set_value("");
+                }
+            }
+        }
+        umya_spreadsheet::writer::xlsx::write(&book, &cleared_tpl).unwrap();
+    }
+    let out_from_cleared =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test_from_cleared_28.xlsx");
+    let res_clr = export_mode_a_append(&ModeAExportRequest {
+        source_path: cleared_tpl.clone(),
+        output_path: out_from_cleared.clone(),
+        sheet_name: "THÁNG 12".to_string(),
+        reconcile_date: "2026-12-28".to_string(),
+        prev_date_label: Some("2026-12-27".to_string()),
+        existing_date_policy: ExistingDatePolicy::Overwrite,
+        write_note_lech: false,
+        allow_overwrite_source: false,
+        rows: core.rows.clone(),
+        discrepancy_logs: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(res_clr.written_col_range, "FV:GA");
+    {
+        let book = umya_spreadsheet::reader::xlsx::read(&out_from_cleared).unwrap();
+        let ws = book.sheet_by_name("THÁNG 12").unwrap();
+        assert_eq!(ws.highest_column(), 183, "Cleared template must stay at GA (183)");
+        let merges: Vec<String> = ws.merge_cells().iter().map(|m| m.range()).collect();
+        assert_eq!(
+            merges.len(),
+            60,
+            "Cleared template must have exactly 60 merges (no stray GB1:GG1!), got: {merges:?}"
+        );
+    }
+
+    // 3. Append next day 2026-12-29 onto overwritten 28/12 file -> GB:GG, 189 cols, 62 merges
+    let out_append_29 =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test_append_29.xlsx");
+    let res_29 = export_mode_a_append(&ModeAExportRequest {
+        source_path: out_overwrite.clone(),
+        output_path: out_append_29.clone(),
+        sheet_name: "THÁNG 12".to_string(),
+        reconcile_date: "2026-12-29".to_string(),
+        prev_date_label: Some("2026-12-28".to_string()),
+        existing_date_policy: ExistingDatePolicy::Overwrite,
+        write_note_lech: false,
+        allow_overwrite_source: false,
+        rows: core.rows.clone(),
+        discrepancy_logs: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(res_29.written_col_range, "GB:GG");
+    {
+        let book = umya_spreadsheet::reader::xlsx::read(&out_append_29).unwrap();
+        let ws = book.sheet_by_name("THÁNG 12").unwrap();
+        assert_eq!(ws.highest_column(), 189, "Append 29/12 must reach GG (189)");
+        let merges: Vec<String> = ws.merge_cells().iter().map(|m| m.range()).collect();
+        assert_eq!(merges.len(), 62, "Append 29/12 must have exactly 62 merges");
+        assert!(merges.contains(&"GB1:GG1".to_string()));
+        assert!(merges.contains(&"GC2:GG2".to_string()));
+        for col in 184u32..=189u32 {
+            let f = ws.cell((col, 4)).unwrap().style().font().unwrap();
+            assert_eq!(f.name(), "Calibri");
+            assert_eq!(f.size(), 11.0);
+            assert!(f.bold());
+        }
+    }
+    {
+        let mut wb: Xlsx<_> = open_workbook(&out_append_29).unwrap();
+        let formulas = wb.worksheet_formula("THÁNG 12").unwrap();
+        assert_eq!(
+            formulas.get_value((4, 188)).map(|s| s.as_str()),
+            Some("GB5+GC5-GD5-GE5-GF5")
+        );
+        let vals = wb.worksheet_range("THÁNG 12").unwrap();
+        let expected_diff = core.rows[0].diff;
+        match vals.get_value((4, 188)) {
+            Some(Data::Float(v)) => assert!((v - expected_diff).abs() < 1e-6),
+            Some(Data::Int(v)) => assert!(((*v as f64) - expected_diff).abs() < 1e-6),
+            other => panic!("Expected cached numeric result in GG5, got: {other:?}"),
+        }
+    }
+
+    // 4. Mode B clean export must also populate cached numeric value on I5
+    let out_b = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test_mode_b_cached.xlsx");
+    export_mode_b_clean(&ModeBExportRequest {
+        output_path: out_b.clone(),
+        store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+        reconcile_date: "2026-12-28".to_string(),
+        prev_date_label: Some("2026-12-27".to_string()),
+        write_note_lech: false,
+        rows: core.rows.clone(),
+        discrepancy_logs: Vec::new(),
+    })
+    .unwrap();
+    {
+        let mut wb: Xlsx<_> = open_workbook(&out_b).unwrap();
+        let sheet = wb.sheet_names()[0].clone();
+        let formulas = wb.worksheet_formula(&sheet).unwrap();
+        assert_eq!(formulas.get_value((4, 8)).map(|s| s.as_str()), Some("D5+E5-F5-G5-H5"));
+        let vals = wb.worksheet_range(&sheet).unwrap();
+        let expected_diff = core.rows[0].diff;
+        match vals.get_value((4, 8)) {
+            Some(Data::Float(v)) => assert!((v - expected_diff).abs() < 1e-6),
+            Some(Data::Int(v)) => assert!(((*v as f64) - expected_diff).abs() < 1e-6),
+            other => panic!("Expected cached numeric result in Mode B I5, got: {other:?}"),
+        }
+    }
+
+    let _ = std::fs::remove_file(&cleared_tpl);
+    let _ = std::fs::remove_file(&out_from_cleared);
+    let _ = std::fs::remove_file(&out_b);
+}

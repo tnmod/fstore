@@ -179,7 +179,7 @@ fn parse_excel_serial(serial: f64) -> Option<NaiveDate> {
         return None;
     }
     let base = NaiveDate::from_ymd_opt(1899, 12, 30)?;
-    base.checked_add_signed(Duration::days(serial.round() as i64))
+    base.checked_add_signed(Duration::days((serial + 1e-6).floor() as i64))
 }
 
 /// Parse dates like DD/MM/YYYY, YYYY-MM-DD, D-MMM, or Excel serial numbers.
@@ -253,9 +253,17 @@ pub fn parse_date_str(raw: &str, fallback_year: Option<i32>) -> Option<NaiveDate
 
 fn find_header_col(range: &Range<Data>, header_row: usize, needles: &[&str]) -> Option<usize> {
     let width = range.width();
+    // Pass 1: exact normalized header match (prevents "Số lượng" colliding with "Số lượng sản phẩm")
     for c in 0..width {
         let h = norm_header(&cell_to_string(range.get((header_row, c))));
-        if !h.is_empty() && needles.iter().any(|n| h == *n || h.contains(n)) {
+        if !h.is_empty() && needles.iter().any(|n| h == *n) {
+            return Some(c);
+        }
+    }
+    // Pass 2: substring fallback
+    for c in 0..width {
+        let h = norm_header(&cell_to_string(range.get((header_row, c))));
+        if !h.is_empty() && needles.iter().any(|n| h.contains(n)) {
             return Some(c);
         }
     }
@@ -1036,5 +1044,25 @@ mod tests {
         let mapped = map_io_error(Path::new("C:\\tmp\\locked.xlsx"), &err);
         let msg = mapped.to_string();
         assert!(msg.contains("đang được mở bởi Excel"), "got: {msg}");
+    }
+
+    #[test]
+    fn test_parse_excel_serial_afternoon_timestamp_stays_same_day() {
+        // 46384 = 2026-12-28 00:00; 46384.75 = 2026-12-28 18:00 (must NOT roll to Dec 29)
+        let morning = parse_excel_serial(46384.0).unwrap();
+        let evening = parse_excel_serial(46384.75).unwrap();
+        let almost_midnight = parse_excel_serial(46384.999).unwrap();
+        let expected = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        assert_eq!(morning, expected);
+        assert_eq!(evening, expected);
+        assert_eq!(almost_midnight, expected);
+    }
+
+    #[test]
+    fn test_find_header_col_prefers_exact_match_over_substring() {
+        let mut range = Range::new((0, 0), (0, 5));
+        range.set_value((0, 0), Data::String("Số lượng sản phẩm".to_string()));
+        range.set_value((0, 5), Data::String("Số lượng".to_string()));
+        assert_eq!(find_header_col(&range, 0, &["số lượng"]), Some(5));
     }
 }
