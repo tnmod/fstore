@@ -693,7 +693,9 @@ fn write_note_lech_flat(
     for r in 3..=highest_row {
         if !is_merged_col_a.contains(&r) {
             let cell_date = ws.value((1, r));
-            if cell_date.trim() == date_disp {
+            let matches_date = ws_parse_date(ws, 1, r, rec_date.year()) == Some(rec_date)
+                || cell_date.trim() == date_disp;
+            if matches_date {
                 for col in 1..=5 {
                     ws.cell_mut((col, r)).set_value("");
                 }
@@ -731,13 +733,18 @@ fn write_note_lech_flat(
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("chưa xử lý");
 
+        let clean_diff = if row.diff.abs() < 1e-9 {
+            0.0
+        } else {
+            (row.diff * 1e6).round() / 1e6
+        };
         ws.cell_mut((1, target_row)).set_value(&date_disp);
         ws.cell_mut((2, target_row)).set_value(&row.item_name);
-        ws.cell_mut((3, target_row)).set_value_number(row.diff);
+        ws.cell_mut((3, target_row)).set_value_number(clean_diff);
         set_solid_fill(
             ws,
             (3, target_row),
-            if row.diff > 0.0 {
+            if clean_diff > 0.0 {
                 ARGB_MISSING_RED
             } else {
                 ARGB_SURPLUS_YELLOW
@@ -990,4 +997,64 @@ pub fn export_mode_b_clean(req: &ModeBExportRequest) -> Result<ExportResult, Exc
         new_master_rows_added: 0,
         warnings: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_write_note_lech_clears_excel_serial_date_no_duplicate() {
+        let mut book = umya_spreadsheet::new_file();
+        let ws = book.new_sheet("NOTE LỆCH").unwrap();
+        let d = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        ws.cell_mut((1, 2)).set_value("NGÀY");
+        // Simulate Excel having saved col A as numeric serial date (46384 = 2026-12-28)
+        ws.cell_mut((1, 3)).set_value_number(date_to_excel_serial(d));
+        ws.cell_mut((2, 3)).set_value("OLD ITEM");
+        ws.cell_mut((3, 3)).set_value_number(1.0);
+        ws.cell_mut((4, 3)).set_value("old note");
+        ws.cell_mut((5, 3)).set_value("chưa xử lý");
+
+        let rows = vec![ReconciliationRow {
+            item_id: "VN100036".to_string(),
+            item_name: "MEAT FLOSS BREAD".to_string(),
+            unit_id: "CAI".to_string(),
+            product_group: "BREAD".to_string(),
+            excel_row_index: Some(5),
+            is_new_master_item: false,
+            prev_stock_raw: 0.0,
+            prev_stock_final: 0.0,
+            nhap_raw: 2.0,
+            nhap_final: 2.0,
+            ban_raw: 1.0,
+            ban_final: 1.0,
+            xuat_huy_raw: 0.0,
+            xuat_huy_final: 0.0,
+            xuat_huy_total_raw: 0.0,
+            xuat_huy_kitchen_raw: 0.0,
+            kitchen_loss_breakdown: Vec::new(),
+            closing_raw: 0.0,
+            closing_final: 0.0,
+            diff: 1.00000000001,
+            has_zero_price_rows: false,
+            sales_line_count: 1,
+            unit_price: None,
+            alias_breakdown: Vec::new(),
+            overridden_fields: Vec::new(),
+            override_reason: None,
+        }];
+        let written = write_note_lech_flat(&mut book, "NOTE LỆCH", d, &rows, &[]);
+        assert_eq!(written, 1);
+
+        let ws = book.sheet_by_name("NOTE LỆCH").unwrap();
+        let non_empty_dates: Vec<String> = (3..=ws.highest_row())
+            .filter_map(|r| {
+                let v = ws.value((2, r));
+                (!v.trim().is_empty()).then_some(v)
+            })
+            .collect();
+        assert_eq!(non_empty_dates, vec!["MEAT FLOSS BREAD".to_string()]);
+        assert_eq!(ws.value((3, 3)).trim(), "1");
+    }
 }

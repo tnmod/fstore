@@ -79,8 +79,9 @@ pub fn reexport_session(
 pub fn reveal_in_explorer(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
+        let win_path = path.replace('/', "\\");
         std::process::Command::new("explorer")
-            .arg(format!("/select,{path}"))
+            .arg(format!("/select,{win_path}"))
             .spawn()
             .map_err(|e| format!("Không thể mở thư mục: {e}"))?;
         return Ok(());

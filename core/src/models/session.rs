@@ -47,6 +47,8 @@ pub struct DraftPayload {
     pub sales_path: Option<String>,
     pub sales_sheet_name: Option<String>,
     pub xuat_paths: Vec<String>,
+    #[serde(default)]
+    pub kitchen_loss_paths: Vec<String>,
     pub kiemke_path: Option<String>,
     pub overrides: HashMap<String, OverrideInput>,
     pub discrepancy_notes: HashMap<String, DiscrepancyLogInput>,

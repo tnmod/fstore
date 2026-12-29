@@ -10,15 +10,30 @@ export function ConfigPage() {
   const ruleCount = useConfigStore((s) => s.exclusionRules.length);
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <Tabs defaultValue="master" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="master">Master List ({masterCount})</TabsTrigger>
-          <TabsTrigger value="alias">Ánh xạ Alias ({aliasCount})</TabsTrigger>
-          <TabsTrigger value="exclusion">
-            Quy tắc loại trừ ({ruleCount})
-          </TabsTrigger>
-        </TabsList>
+    <div className="max-w-5xl mx-auto w-full">
+      <Tabs defaultValue="master" className="space-y-3">
+        <div className="border-b border-border">
+          <TabsList className="border-b-0">
+            <TabsTrigger value="master">
+              Sản phẩm
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {masterCount}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="alias">
+              Mã gộp chung
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {aliasCount}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="exclusion">
+              Hàng bỏ qua
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {ruleCount}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
 
         <TabsContent value="master">
           <MasterListTab />

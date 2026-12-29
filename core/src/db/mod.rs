@@ -6,7 +6,8 @@ use thiserror::Error;
 
 use crate::models::{
     DiscrepancyLogInput, DiscrepancyLogRecord, DraftPayload, ExclusionRule, ExclusionRuleType,
-    MasterItem, ReconciliationRow, SessionDetail, SessionSummary, SkuAlias, SourceMode,
+    KitchenLossContribution, MasterItem, ReconciliationRow, SessionDetail, SessionSummary,
+    SkuAlias, SourceMode,
 };
 
 #[derive(Debug, Error)]
@@ -19,6 +20,8 @@ pub enum DbError {
     Lock,
     #[error("Không tìm thấy dữ liệu: {0}")]
     NotFound(String),
+    #[error("{0}")]
+    Validation(String),
 }
 
 pub struct Database {
@@ -68,6 +71,36 @@ impl Database {
     fn init_schema(&self) -> Result<(), DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         conn.execute_batch(include_str!("schema.sql"))?;
+        Self::migrate_reconciliation_lines_columns(&conn)?;
+        Ok(())
+    }
+
+    fn migrate_reconciliation_lines_columns(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(reconciliation_lines)")?;
+        let existing: std::collections::HashSet<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+
+        let migrations = [
+            (
+                "xuat_huy_total",
+                "ALTER TABLE reconciliation_lines ADD COLUMN xuat_huy_total REAL NOT NULL DEFAULT 0",
+            ),
+            (
+                "xuat_huy_kitchen",
+                "ALTER TABLE reconciliation_lines ADD COLUMN xuat_huy_kitchen REAL NOT NULL DEFAULT 0",
+            ),
+            (
+                "kitchen_loss_breakdown_json",
+                "ALTER TABLE reconciliation_lines ADD COLUMN kitchen_loss_breakdown_json TEXT",
+            ),
+        ];
+        for (col, sql) in migrations {
+            if !existing.contains(col) {
+                conn.execute(sql, [])?;
+            }
+        }
         Ok(())
     }
 
@@ -176,11 +209,15 @@ impl Database {
     }
 
     pub fn delete_master_item(&self, item_id: &str) -> Result<(), DbError> {
-        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
-        conn.execute(
-            "DELETE FROM master_items WHERE item_id = ?1",
-            params![norm_code(item_id)],
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        let code = norm_code(item_id);
+        tx.execute("DELETE FROM master_items WHERE item_id = ?1", params![code])?;
+        tx.execute(
+            "DELETE FROM sku_aliases WHERE UPPER(TRIM(target_item_id)) = ?1",
+            params![code],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -211,6 +248,16 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let src = norm_code(&alias.source_code);
         let target = norm_code(&alias.target_item_id);
+        if src.is_empty() || target.is_empty() {
+            return Err(DbError::Validation(
+                "Mã phụ và mã chính không được để trống.".to_string(),
+            ));
+        }
+        if src == target {
+            return Err(DbError::Validation(format!(
+                "Mã '{src}' không thể tự gộp vào chính nó."
+            )));
+        }
         let applies = if alias.applies_to.trim().is_empty() {
             "ALL".to_string()
         } else {
@@ -281,22 +328,41 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let rt = rule.rule_type.as_db_str();
         let pattern = rule.pattern.trim().to_string();
-        if let Some(id) = rule.id {
+        if pattern.is_empty() {
+            return Err(DbError::Validation(
+                "Giá trị mẫu của quy tắc loại trừ không được để trống.".to_string(),
+            ));
+        }
+        let resolved_id: i64 = if let Some(id) = rule.id {
             conn.execute(
                 "UPDATE exclusion_rules SET rule_type = ?1, pattern = ?2, is_active = ?3 WHERE id = ?4",
                 params![rt, pattern, i64::from(rule.is_active), id],
             )?;
+            id
+        } else if let Some(existing_id) = conn
+            .query_row(
+                "SELECT id FROM exclusion_rules WHERE rule_type = ?1 AND UPPER(pattern) = UPPER(?2) LIMIT 1",
+                params![rt, pattern],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            conn.execute(
+                "UPDATE exclusion_rules SET is_active = ?1 WHERE id = ?2",
+                params![i64::from(rule.is_active), existing_id],
+            )?;
+            existing_id
         } else {
             conn.execute(
                 "INSERT INTO exclusion_rules (rule_type, pattern, is_active)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(rule_type, pattern) DO UPDATE SET is_active = excluded.is_active",
+                 VALUES (?1, ?2, ?3)",
                 params![rt, pattern, i64::from(rule.is_active)],
             )?;
-        }
+            conn.last_insert_rowid()
+        };
         let out = conn.query_row(
-            "SELECT id, rule_type, pattern, is_active FROM exclusion_rules WHERE rule_type = ?1 AND pattern = ?2",
-            params![rt, pattern],
+            "SELECT id, rule_type, pattern, is_active FROM exclusion_rules WHERE id = ?1",
+            params![resolved_id],
             |row| {
                 let rtype: String = row.get(1)?;
                 Ok(ExclusionRule {
@@ -327,7 +393,7 @@ impl Database {
             params![draft.reconcile_date],
         )?;
         let mut payload = draft.clone();
-        payload.updated_at = Some(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+        payload.updated_at = Some(chrono::Utc::now().to_rfc3339());
         let json = serde_json::to_string(&payload)?;
         let (total, matched, disc) = if let Some(ref res) = draft.result {
             (
@@ -424,15 +490,17 @@ impl Database {
 
         for (idx, line) in lines.iter().enumerate() {
             let alias_json = serde_json::to_string(&line.alias_breakdown)?;
+            let kitchen_json = serde_json::to_string(&line.kitchen_loss_breakdown)?;
             let ov_json = serde_json::to_string(&line.overridden_fields)?;
             tx.execute(
                 "INSERT INTO reconciliation_lines
                    (session_id, item_id, item_name, unit_id, product_group, excel_row_index,
                     prev_stock_raw, prev_stock_final, nhap_raw, nhap_final, ban_raw, ban_final,
-                    xuat_huy_raw, xuat_huy_final, closing_raw, closing_final, diff,
+                    xuat_huy_raw, xuat_huy_final, xuat_huy_total, xuat_huy_kitchen,
+                    kitchen_loss_breakdown_json, closing_raw, closing_final, diff,
                     has_zero_price_rows, sales_line_count, unit_price, alias_breakdown_json,
                     overridden_fields_json, override_reason, sort_order)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
                 params![
                     session_id,
                     norm_code(&line.item_id),
@@ -448,6 +516,9 @@ impl Database {
                     line.ban_final,
                     line.xuat_huy_raw,
                     line.xuat_huy_final,
+                    line.xuat_huy_total_raw,
+                    line.xuat_huy_kitchen_raw,
+                    kitchen_json,
                     line.closing_raw,
                     line.closing_final,
                     line.diff,
@@ -599,13 +670,24 @@ impl Database {
                     prev_stock_raw, prev_stock_final, nhap_raw, nhap_final, ban_raw, ban_final,
                     xuat_huy_raw, xuat_huy_final, closing_raw, closing_final, diff,
                     has_zero_price_rows, sales_line_count, unit_price, alias_breakdown_json,
-                    overridden_fields_json, override_reason
+                    overridden_fields_json, override_reason,
+                    xuat_huy_total, xuat_huy_kitchen, kitchen_loss_breakdown_json
              FROM reconciliation_lines WHERE session_id = ?1 ORDER BY sort_order ASC, id ASC",
         )?;
         let lines = line_stmt
             .query_map(params![session_id], |row| {
+                let xuat_huy_raw: f64 = row.get(11)?;
                 let alias_j: Option<String> = row.get(19)?;
                 let ov_j: Option<String> = row.get(20)?;
+                let mut xuat_huy_total_raw: f64 = row.get(22)?;
+                let xuat_huy_kitchen_raw: f64 = row.get(23)?;
+                let kitchen_j: Option<String> = row.get(24)?;
+                if xuat_huy_total_raw.abs() < 1e-9 && xuat_huy_kitchen_raw.abs() < 1e-9 {
+                    xuat_huy_total_raw = xuat_huy_raw;
+                }
+                let kitchen_loss_breakdown: Vec<KitchenLossContribution> = kitchen_j
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
                 Ok(ReconciliationRow {
                     item_id: row.get(0)?,
                     item_name: row.get(1)?,
@@ -619,8 +701,11 @@ impl Database {
                     nhap_final: row.get(8)?,
                     ban_raw: row.get(9)?,
                     ban_final: row.get(10)?,
-                    xuat_huy_raw: row.get(11)?,
+                    xuat_huy_raw,
                     xuat_huy_final: row.get(12)?,
+                    xuat_huy_total_raw,
+                    xuat_huy_kitchen_raw,
+                    kitchen_loss_breakdown,
                     closing_raw: row.get(13)?,
                     closing_final: row.get(14)?,
                     diff: row.get(15)?,
@@ -766,6 +851,7 @@ impl Database {
             sales_path: None,
             sales_sheet_name: None,
             xuat_paths: Vec::new(),
+            kitchen_loss_paths: Vec::new(),
             kiemke_path: None,
             overrides,
             discrepancy_notes: notes,
@@ -818,6 +904,9 @@ mod tests {
             ban_final: 1.0,
             xuat_huy_raw: 0.0,
             xuat_huy_final: 0.0,
+            xuat_huy_total_raw: 0.0,
+            xuat_huy_kitchen_raw: 0.0,
+            kitchen_loss_breakdown: Vec::new(),
             closing_raw: 2.0 - diff,
             closing_final: 2.0 - diff,
             diff,
@@ -837,6 +926,9 @@ mod tests {
         assert!(aliases
             .iter()
             .any(|a| a.source_code == "VN102159" && a.target_item_id == "VN201074"));
+        assert!(aliases
+            .iter()
+            .any(|a| a.source_code == "VN102160" && a.target_item_id == "VN201075"));
 
         let rules = db.list_exclusion_rules(true).unwrap();
         let has_rule = |t: ExclusionRuleType, pat: &str| {
@@ -846,12 +938,102 @@ mod tests {
         };
         assert!(has_rule(ExclusionRuleType::NameContains, "(CK)"));
         assert!(has_rule(ExclusionRuleType::NameContains, "(B2B)"));
-        for prefix in ["MY5", "VN200", "VN6", "VN7", "VN8", "P0"] {
+        for prefix in ["MY5", "VN200", "VN6", "VN7", "VN8", "VN9", "P0", "ST"] {
             assert!(
                 has_rule(ExclusionRuleType::CodePrefix, prefix),
                 "missing CODE_PREFIX {prefix}"
             );
         }
+    }
+
+    #[test]
+    fn test_legacy_db_migration_and_kitchen_loss_persistence() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate pre-feature schema lacking xuat_huy_total / xuat_huy_kitchen / kitchen_loss_breakdown_json
+        conn.execute_batch(
+            "CREATE TABLE reconciliation_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reconcile_date TEXT NOT NULL,
+                store_name TEXT NOT NULL DEFAULT 'PARIS BAGUETTE - Sky Garden',
+                source_mode TEXT NOT NULL,
+                source_workbook_path TEXT,
+                source_sheet_name TEXT,
+                output_excel_path TEXT,
+                total_items INTEGER NOT NULL DEFAULT 0,
+                matched_count INTEGER NOT NULL DEFAULT 0,
+                discrepancy_count INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL,
+                draft_json TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE reconciliation_lines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                item_id TEXT NOT NULL,
+                item_name TEXT NOT NULL,
+                unit_id TEXT NOT NULL,
+                product_group TEXT NOT NULL DEFAULT 'OTHER',
+                excel_row_index INTEGER,
+                prev_stock_raw REAL NOT NULL DEFAULT 0,
+                prev_stock_final REAL NOT NULL DEFAULT 0,
+                nhap_raw REAL NOT NULL DEFAULT 0,
+                nhap_final REAL NOT NULL DEFAULT 0,
+                ban_raw REAL NOT NULL DEFAULT 0,
+                ban_final REAL NOT NULL DEFAULT 0,
+                xuat_huy_raw REAL NOT NULL DEFAULT 0,
+                xuat_huy_final REAL NOT NULL DEFAULT 0,
+                closing_raw REAL NOT NULL DEFAULT 0,
+                closing_final REAL NOT NULL DEFAULT 0,
+                diff REAL NOT NULL DEFAULT 0,
+                has_zero_price_rows INTEGER NOT NULL DEFAULT 0,
+                sales_line_count INTEGER NOT NULL DEFAULT 0,
+                unit_price REAL,
+                alias_breakdown_json TEXT,
+                overridden_fields_json TEXT,
+                override_reason TEXT,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
+        db.init_schema().unwrap();
+
+        let mut row = sample_row("VN100026", "CHOUX CREAM BREAD", 0.0);
+        row.xuat_huy_total_raw = 3.0;
+        row.xuat_huy_kitchen_raw = 1.0;
+        row.xuat_huy_raw = 2.0;
+        row.xuat_huy_final = 2.0;
+        row.kitchen_loss_breakdown = vec![KitchenLossContribution {
+            voucher_code: "XH00010287".to_string(),
+            reason: "Loss Kitchen".to_string(),
+            quantity: 1.0,
+        }];
+
+        let sid = db
+            .finalize_session_atomic(
+                "2026-12-23",
+                "PARIS BAGUETTE - Sky Garden",
+                SourceMode::Excel,
+                None,
+                None,
+                None,
+                &[row],
+                &[],
+                false,
+            )
+            .unwrap();
+        let detail = db.get_session_detail(sid).unwrap();
+        assert_eq!(detail.lines.len(), 1);
+        let l = &detail.lines[0];
+        assert_eq!(l.xuat_huy_total_raw, 3.0);
+        assert_eq!(l.xuat_huy_kitchen_raw, 1.0);
+        assert_eq!(l.xuat_huy_raw, 2.0);
+        assert_eq!(l.kitchen_loss_breakdown.len(), 1);
+        assert_eq!(l.kitchen_loss_breakdown[0].voucher_code, "XH00010287");
     }
 
     #[test]
@@ -975,5 +1157,66 @@ mod tests {
             !found.is_active,
             "Excel sync must not reactivate a deactivated Master item"
         );
+    }
+
+    #[test]
+    fn test_upsert_sku_alias_rejects_empty_and_self_alias() {
+        let db = Database::open_in_memory().unwrap();
+        let empty = SkuAlias {
+            id: None,
+            source_code: "  ".to_string(),
+            target_item_id: "VN201074".to_string(),
+            source_name_hint: None,
+            applies_to: "ALL".to_string(),
+            note: None,
+            created_at: None,
+        };
+        assert!(db.upsert_sku_alias(&empty).is_err());
+
+        let self_alias = SkuAlias {
+            source_code: " vn100036 ".to_string(),
+            target_item_id: "VN100036".to_string(),
+            ..empty
+        };
+        assert!(db.upsert_sku_alias(&self_alias).is_err());
+    }
+
+    #[test]
+    fn test_upsert_exclusion_rule_case_insensitive_dedupe() {
+        let db = Database::open_in_memory().unwrap();
+        let before = db.list_exclusion_rules(false).unwrap().len();
+        db.upsert_exclusion_rule(&ExclusionRule {
+            id: None,
+            rule_type: ExclusionRuleType::Category,
+            pattern: "drinks".to_string(),
+            is_active: false,
+        })
+        .unwrap();
+        let after = db.list_exclusion_rules(false).unwrap();
+        assert_eq!(after.len(), before);
+        let drinks = after
+            .iter()
+            .find(|r| r.rule_type == ExclusionRuleType::Category && r.pattern.eq_ignore_ascii_case("Drinks"))
+            .unwrap();
+        assert!(!drinks.is_active);
+    }
+
+    #[test]
+    fn test_delete_master_item_cleans_orphan_aliases() {
+        let db = Database::open_in_memory().unwrap();
+        db.upsert_master_item(&MasterItem {
+            id: None,
+            item_id: "VN201074".to_string(),
+            item_name: "POUND CAKE".to_string(),
+            unit_id: "CAI".to_string(),
+            product_group: "POUND CAKE".to_string(),
+            sort_order: 1,
+            is_active: true,
+            updated_at: None,
+        })
+        .unwrap();
+        db.delete_master_item("vn201074").unwrap();
+        let aliases = db.list_sku_aliases().unwrap();
+        assert!(!aliases.iter().any(|a| a.target_item_id == "VN201074"));
     }
 }

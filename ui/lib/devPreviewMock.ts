@@ -7,20 +7,22 @@ import type {
   InputFileType,
   MasterItem,
   MasterWorkbookPreview,
+  MiskeyPairSuggestion,
   ReconciliationRequest,
   ReconciliationResult,
   ReconciliationRow,
   SessionDetail,
   SessionSummary,
   SkuAlias,
+  ValidationWarning,
 } from "@/types/fstore";
 
 export const SAMPLE_DEMO_PATHS = [
   "C:/Games/fstore/example/output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx",
-  "C:/Games/fstore/example/input/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
-  "C:/Games/fstore/example/input/accounting_general_item--28_12_26.xlsx",
-  "C:/Games/fstore/example/input/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
-  "C:/Games/fstore/example/input/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx",
+  "C:/Games/fstore/example/input/28-12/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
+  "C:/Games/fstore/example/input/28-12/accounting_general_item--28_12_26.xlsx",
+  "C:/Games/fstore/example/input/28-12/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
+  "C:/Games/fstore/example/input/28-12/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx",
 ];
 
 let mockMasterItems: MasterItem[] = [
@@ -45,7 +47,15 @@ let mockAliases: SkuAlias[] = [
     targetItemId: "VN201074",
     sourceNameHint: "CARAMEL WALNUT POUND CAKE",
     appliesTo: "ALL",
-    note: "Cặp mã POS và mã kho CK mặc định (cùng loại bánh).",
+    note: "Cặp mã bán hàng và mã kho mặc định (cùng loại bánh).",
+  },
+  {
+    id: 2,
+    sourceCode: "VN102160",
+    targetItemId: "VN201075",
+    sourceNameHint: "CHOCOLATE POUND CAKE",
+    appliesTo: "ALL",
+    note: "Cặp mã bán hàng và mã kho mặc định (cùng loại bánh Chocolate Pound Cake).",
   },
 ];
 
@@ -58,12 +68,43 @@ let mockExclusions: ExclusionRule[] = [
   { id: 6, ruleType: "CODE_PREFIX", pattern: "VN200", isActive: true },
   { id: 7, ruleType: "CODE_PREFIX", pattern: "MY5", isActive: true },
   { id: 8, ruleType: "CODE_PREFIX", pattern: "VN6", isActive: true },
+  { id: 9, ruleType: "CODE_PREFIX", pattern: "ST", isActive: true },
+  { id: 10, ruleType: "GROUP", pattern: "SUPPLIES", isActive: true },
+  { id: 11, ruleType: "GROUP", pattern: "MERCHANSIDE", isActive: true },
+  { id: 12, ruleType: "GROUP", pattern: "1700", isActive: true },
+  { id: 13, ruleType: "NAME_CONTAINS", pattern: "(SEMI)", isActive: true },
+  { id: 14, ruleType: "CODE_PREFIX", pattern: "VN9", isActive: true },
 ];
 
 let mockDraft: DraftPayload | null = null;
 
+function withKitchenDefaults(row: Omit<ReconciliationRow, "xuatHuyTotalRaw" | "xuatHuyKitchenRaw" | "kitchenLossBreakdown">): ReconciliationRow {
+  if (row.itemId === "VN100390") {
+    return {
+      ...row,
+      xuatHuyTotalRaw: 2,
+      xuatHuyKitchenRaw: 1,
+      xuatHuyRaw: 1,
+      xuatHuyFinal: 1,
+      kitchenLossBreakdown: [
+        {
+          voucherCode: "XH00010287",
+          reason: "Loss Kitchen",
+          quantity: 1,
+        },
+      ],
+    };
+  }
+  return {
+    ...row,
+    xuatHuyTotalRaw: row.xuatHuyRaw,
+    xuatHuyKitchenRaw: 0,
+    kitchenLossBreakdown: [],
+  };
+}
+
 function baseSampleRows(): ReconciliationRow[] {
-  return [
+  return ([
     {
       itemId: "VN201074",
       itemName: "(CK) SEMI CARAMEL WALNUT POUND CAKE",
@@ -371,7 +412,7 @@ function baseSampleRows(): ReconciliationRow[] {
       overriddenFields: [],
       overrideReason: null,
     },
-  ];
+  ]).map(withKitchenDefaults);
 }
 
 let mockSessions: SessionDetail[] = [
@@ -388,7 +429,7 @@ let mockSessions: SessionDetail[] = [
       matchedCount: 140,
       discrepancyCount: 2,
       status: "FINALIZED",
-      createdAt: "2026-12-27 22:48:00",
+      createdAt: "2026-12-27T15:48:00Z",
     },
     lines: baseSampleRows(),
     discrepancyLogs: [
@@ -401,9 +442,9 @@ let mockSessions: SessionDetail[] = [
         diffQty: 1,
         reasonType: "Bấm nhầm mã",
         pairedItemId: "VN102184",
-        note: "Khách lấy Double Choco nhưng POS quét Chocochip",
+        note: "Khách lấy Double Choco nhưng quầy quét Chocochip",
         resolutionStatus: "chưa xử lý",
-        createdAt: "2026-12-27 22:48:00",
+        createdAt: "2026-12-27T15:48:00Z",
       },
     ],
     isLatestFinalized: true,
@@ -421,7 +462,7 @@ let mockSessions: SessionDetail[] = [
       matchedCount: 142,
       discrepancyCount: 0,
       status: "FINALIZED",
-      createdAt: "2026-12-26 22:32:15",
+      createdAt: "2026-12-26T15:32:15Z",
     },
     lines: baseSampleRows().map((r) => ({ ...r, diff: 0 })),
     discrepancyLogs: [],
@@ -440,7 +481,7 @@ let mockSessions: SessionDetail[] = [
       matchedCount: 139,
       discrepancyCount: 1,
       status: "FINALIZED",
-      createdAt: "2026-12-25 23:05:40",
+      createdAt: "2026-12-25T16:05:40Z",
     },
     lines: baseSampleRows(),
     discrepancyLogs: [
@@ -455,7 +496,7 @@ let mockSessions: SessionDetail[] = [
         pairedItemId: null,
         note: "Ca chiều quên lập phiếu hủy 1 hộp",
         resolutionStatus: "chưa xử lý",
-        createdAt: "2026-12-25 23:05:40",
+        createdAt: "2026-12-25T16:05:40Z",
       },
     ],
     isLatestFinalized: false,
@@ -464,11 +505,13 @@ let mockSessions: SessionDetail[] = [
 
 function classifyPath(path: string): InputFileType {
   const low = path.toLowerCase();
+  const fname = fileNameOf(path).toLowerCase();
   if (low.includes("chênh lệch") || low.includes("phieu")) return "masterWorkbook";
   if (low.includes("nhap_kho") || low.includes("nhập")) return "nhapKho";
   if (low.includes("accounting_general")) return "salesPos";
+  if (/^xh\d+/.test(fname)) return "kitchenLoss";
   if (low.includes("xuat_kho") || low.includes("xuất")) return "xuatHuy";
-  if (low.includes("kiem_ke") || low.includes("kiểm kê")) return "kiemKe";
+  if (low.includes("kiem_ke") || low.includes("kiểm kê") || low.includes("kiem ke") || /^kk\d+/.test(fname)) return "kiemKe";
   return "unknown";
 }
 
@@ -516,8 +559,16 @@ export const devPreviewMock = {
                 ? 94
                 : detected === "xuatHuy"
                   ? 61
-                  : 138,
+                  : detected === "kitchenLoss"
+                    ? 3
+                    : 138,
         warning: null,
+        voucherCode:
+          detected === "kitchenLoss"
+            ? fileNameOf(path).replace(/\.xlsx$/i, "")
+            : null,
+        voucherReason: detected === "kitchenLoss" ? "Loss Kitchen" : null,
+        voucherStatus: detected === "kitchenLoss" ? "Hoàn thành" : null,
       };
     }),
 
@@ -598,6 +649,9 @@ export const devPreviewMock = {
           banFinal: 0,
           xuatHuyRaw: 0,
           xuatHuyFinal: 0,
+          xuatHuyTotalRaw: 0,
+          xuatHuyKitchenRaw: 0,
+          kitchenLossBreakdown: [],
           closingRaw: 5,
           closingFinal: 5,
           diff: 0,
@@ -610,6 +664,176 @@ export const devPreviewMock = {
         });
       }
     }
+
+    const rowCodes = new Set(rows.map((r) => r.itemId.toUpperCase()));
+    const isExcludedMock = (code: string, name: string): boolean => {
+      const codeU = code.trim().toUpperCase();
+      const nameU = name.trim().toUpperCase();
+      return mockExclusions.some((rule) => {
+        if (!rule.isActive) return false;
+        const patU = rule.pattern.trim().toUpperCase();
+        if (!patU) return false;
+        if (rule.ruleType === "CODE_EXACT") return codeU === patU;
+        if (rule.ruleType === "CODE_PREFIX") return codeU.startsWith(patU);
+        if (rule.ruleType === "NAME_CONTAINS") return nameU.includes(patU);
+        return false;
+      });
+    };
+    const isAliasedMock = (code: string): boolean => {
+      const codeU = code.trim().toUpperCase();
+      return mockAliases.some(
+        (a) => a.sourceCode.trim().toUpperCase() === codeU,
+      );
+    };
+
+    const warnings: ValidationWarning[] = [
+      {
+        id: "V1-BOM-1",
+        kind: "BOM_ANOMALY",
+        severity: "ERROR",
+        itemId: "VN102416",
+        itemName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
+        source: "XUAT",
+        message:
+          "Phát hiện lỗi định lượng xuất kho: mã VN102416 có số lượng bất thường (48.000) ở cột Sản phẩm. Vui lòng kiểm tra và sửa tay Nhập/Tồn nếu cần.",
+        quantity: 48000,
+        unitId: "CAI",
+        masterName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
+        fileNameValue: "RED BEAN MOCHI MATCHA CREAM PASTRY",
+      },
+      {
+        id: "V2-1",
+        kind: "NAME_CODE_MISMATCH",
+        severity: "WARN",
+        itemId: "VN102416",
+        itemName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
+        source: "NHAP",
+        message:
+          "Tên hàng trong file khác tên chuẩn trong Master (nghi ngờ tráo mã VN102416 ↔ VN102417).",
+        masterName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
+        fileNameValue: "PISTACHIO MATCHA CREAM TART",
+        similarity: 0.34,
+      },
+    ];
+
+    // Emit V1-DEC only if row has a non-integer final quantity (or VN101346 sample raw decimal if not overridden)
+    const vn101346 = rows.find((r) => r.itemId === "VN101346");
+    if (vn101346 && !vn101346.overriddenFields.includes("nhap")) {
+      warnings.push({
+        id: "V1-DEC-1",
+        kind: "DECIMAL_QUANTITY",
+        severity: "WARN",
+        itemId: "VN101346",
+        itemName: "FRESH CREAM CASTELLA CAKE",
+        source: "NHAP",
+        message:
+          "Số lượng lẻ (0.5) ở nguồn Nhập kho — nghi ngờ lỗi định lượng hoặc nhập sai chi tiết.",
+        quantity: 0.5,
+        unitId: "CAI",
+      });
+    }
+
+    // Dynamic V3-A (unmapped alias suggestion that clears on Alias link / Add Master / Exclude)
+    if (
+      !rowCodes.has("VN102456") &&
+      !isAliasedMock("VN102456") &&
+      !isExcludedMock("VN102456", "XMAS CREAMCHEESE MOCHI BALL (2PCS)")
+    ) {
+      warnings.push({
+        id: "V3-A-1",
+        kind: "ALIAS_SUGGESTION",
+        severity: "INFO",
+        itemId: "VN102456",
+        itemName: "XMAS CREAMCHEESE MOCHI BALL (2PCS)",
+        source: "SALES",
+        message:
+          "Mã VN102456 (XMAS CREAMCHEESE MOCHI BALL (2PCS)) từ Bán hàng trùng tên 89% với mã VN101991 (CREAM CHEESE MOCHI BALL (2 PCS)) trong danh mục.",
+        quantity: 16,
+        unitId: "BICH",
+        suggestedMasterCode: "VN101991",
+        suggestedMasterName: "CREAM CHEESE MOCHI BALL (2 PCS)",
+        similarity: 0.89,
+      });
+    }
+
+    // Dynamic V3-B (new SKU that clears on Add Master / Alias link / Exclude)
+    if (
+      !rowCodes.has("VN102476") &&
+      !isAliasedMock("VN102476") &&
+      !isExcludedMock("VN102476", "MINI CHOCO BANANA ROLL CAKE")
+    ) {
+      warnings.push({
+        id: "V3-B-1",
+        kind: "NEW_PRODUCT_SKU",
+        severity: "WARN",
+        itemId: "VN102476",
+        itemName: "MINI CHOCO BANANA ROLL CAKE",
+        source: "KIEMKE",
+        message:
+          "Phát hiện mã bánh mới VN102476 (MINI CHOCO BANANA ROLL CAKE, SL = 5) từ Kiểm kê chưa có trong Master List.",
+        quantity: 5,
+        unitId: "CAI",
+      });
+    }
+
+    // Dynamic V4 symmetric pair suggestions matching real Rust scoring
+    const posRows = rows.filter((r) => r.diff > 1e-6);
+    const negRows = rows.filter((r) => r.diff < -1e-6);
+    const allPairs: MiskeyPairSuggestion[] = [];
+    for (const p of posRows) {
+      for (const n of negRows) {
+        const sameGroup =
+          p.productGroup !== "" &&
+          p.productGroup === n.productGroup &&
+          p.productGroup !== "OTHER";
+        const exactOffset = Math.abs(p.diff + n.diff) < 1e-6;
+        if (!exactOffset && !sameGroup) continue;
+        const samePrice =
+          p.unitPrice != null &&
+          n.unitPrice != null &&
+          p.unitPrice > 0 &&
+          Math.abs(p.unitPrice - n.unitPrice) < 1;
+        let score = exactOffset ? 40 : 10;
+        const hints: string[] = [];
+        if (exactOffset) hints.push(`lệch đối xứng +${p.diff}/${n.diff}`);
+        if (sameGroup) {
+          score += 50;
+          hints.push(`cùng nhóm ${p.productGroup}`);
+        }
+        if (samePrice) {
+          score += 20;
+          hints.push("đồng giá bán");
+        }
+        allPairs.push({
+          posItemId: p.itemId,
+          posItemName: p.itemName,
+          posDiff: p.diff,
+          negItemId: n.itemId,
+          negItemName: n.itemName,
+          negDiff: n.diff,
+          productGroup: sameGroup
+            ? p.productGroup
+            : `${p.productGroup} ↔ ${n.productGroup}`,
+          score: Math.round(score * 10) / 10,
+          reasonHint: hints.join(" • "),
+          isExactOffset: exactOffset,
+        });
+      }
+    }
+    allPairs.sort((a, b) => b.score - a.score);
+    const usedPos = new Set<string>();
+    const usedNeg = new Set<string>();
+    const pairSuggestions: MiskeyPairSuggestion[] = [];
+    for (const pair of allPairs) {
+      if (usedPos.has(pair.posItemId) || usedNeg.has(pair.negItemId)) continue;
+      usedPos.add(pair.posItemId);
+      usedNeg.add(pair.negItemId);
+      pairSuggestions.push(pair);
+    }
+
+    const excludedBonus =
+      (isExcludedMock("VN102456", "XMAS CREAMCHEESE MOCHI BALL (2PCS)") ? 1 : 0) +
+      (isExcludedMock("VN102476", "MINI CHOCO BANANA ROLL CAKE") ? 1 : 0);
 
     const matched = rows.filter((r) => Math.abs(r.diff) < 1e-6).length;
     const missing = rows.filter((r) => r.diff > 1e-6).length;
@@ -627,91 +851,16 @@ export const devPreviewMock = {
         missingCount: missing,
         surplusCount: surplus,
         overriddenCount: overridden,
-        warningCount: 5,
-        excludedCount: 74,
+        warningCount: warnings.length,
+        excludedCount: 74 + excludedBonus,
         prevSourceDate: "2026-12-27",
         dateGapWarning:
           req.sourceMode === "sqlite"
             ? "Chế độ preview trình duyệt đang hiển thị dữ liệu mẫu 28/12 (Tồn trước lấy từ phiên 27/12)."
             : null,
       },
-      warnings: [
-        {
-          id: "V1-BOM-1",
-          kind: "BOM_ANOMALY",
-          severity: "ERROR",
-          itemId: "VN102416",
-          itemName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
-          source: "XUAT",
-          message: "Phát hiện lỗi BOM xuất kho: số lượng sản phẩm bung bất thường (48.000).",
-          quantity: 48000,
-          unitId: "CAI",
-          masterName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
-          fileNameValue: "RED BEAN MOCHI MATCHA CREAM PASTRY",
-        },
-        {
-          id: "V1-DEC-1",
-          kind: "DECIMAL_QUANTITY",
-          severity: "WARN",
-          itemId: "VN101346",
-          itemName: "FRESH CREAM CASTELLA CAKE",
-          source: "NHAP",
-          message: "Ghi nhận số lượng lẻ 0.5 ở file kiểm chứng mẫu — cần đối chiếu phiếu gốc.",
-          quantity: 0.5,
-          unitId: "CAI",
-        },
-        {
-          id: "V2-1",
-          kind: "NAME_CODE_MISMATCH",
-          severity: "WARN",
-          itemId: "VN102416",
-          itemName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
-          source: "NHAP",
-          message: "Tên hàng trong file khác tên chuẩn trong Master (nghi ngờ tráo mã VN102416 ↔ VN102417).",
-          masterName: "RED BEAN MOCHI MATCHA CREAM PASTRY",
-          fileNameValue: "PISTACHIO MATCHA CREAM TART",
-          similarity: 0.34,
-        },
-        {
-          id: "V3-A-1",
-          kind: "ALIAS_SUGGESTION",
-          severity: "INFO",
-          itemId: "VN102159",
-          itemName: "CARAMEL WALNUT POUND CAKE",
-          source: "SALES",
-          message: "Độ tương đồng cao với mã Master VN201074.",
-          quantity: 1,
-          unitId: "CAI",
-          suggestedMasterCode: "VN201074",
-          suggestedMasterName: "(CK) SEMI CARAMEL WALNUT POUND CAKE",
-          similarity: 0.94,
-        },
-        {
-          id: "V3-B-1",
-          kind: "NEW_PRODUCT_SKU",
-          severity: "INFO",
-          itemId: "VN102476",
-          itemName: "MINI CHOCO BANANA ROLL CAKE",
-          source: "KIEMKE",
-          message: "Mã mới chỉ xuất hiện ở Kiểm kê cuối ngày.",
-          quantity: 5,
-          unitId: "CAI",
-        },
-      ],
-      pairSuggestions: [
-        {
-          posItemId: "VN102185",
-          posItemName: "COOKIE DOUBLE CHOCO",
-          posDiff: 1,
-          negItemId: "VN102184",
-          negItemName: "COOKIE CHOCOCHIP",
-          negDiff: -1,
-          productGroup: "COOKIE",
-          score: 132,
-          reasonHint: "lệch đối xứng +1/-1 • cùng nhóm COOKIE • đồng giá POS",
-          isExactOffset: true,
-        },
-      ],
+      warnings,
+      pairSuggestions,
       excludedItems: [],
     };
   },
@@ -741,7 +890,7 @@ export const devPreviewMock = {
           matchedCount: matched,
           discrepancyCount: req.rows.length - matched,
           status: "FINALIZED",
-          createdAt: new Date().toISOString().slice(0, 19).replace("T", " "),
+          createdAt: new Date().toISOString(),
         },
         lines: req.rows,
         discrepancyLogs: req.discrepancyLogs.map((l, idx) => ({
@@ -762,10 +911,26 @@ export const devPreviewMock = {
       ...mockSessions.map((s) => ({ ...s, isLatestFinalized: false })),
     ];
     mockDraft = null;
+    const recMonth = Number(req.reconcileDate.split("-")[1]);
+    const sheetCandidate = req.exportOptions.sourceSheetName;
+    const sheetMonth = (() => {
+      if (!sheetCandidate) return null;
+      const up = sheetCandidate.trim().toUpperCase();
+      if (!up.startsWith("THÁNG") && !up.startsWith("THANG")) return null;
+      const m = Number(up.replace(/\D/g, ""));
+      return m >= 1 && m <= 12 ? m : null;
+    })();
+    const resolvedSheetName =
+      req.exportOptions.mode === "modeAAppend"
+        ? sheetCandidate && (sheetMonth == null || sheetMonth === recMonth)
+          ? sheetCandidate
+          : `THÁNG ${recMonth || 12}`
+        : `ĐỐI CHIẾU ${req.reconcileDate}`;
+
     return {
       sessionId: id,
       outputPath: req.exportOptions.outputPath,
-      sheetName: req.exportOptions.sourceSheetName ?? "THÁNG 12",
+      sheetName: resolvedSheetName,
       writtenColRange: req.exportOptions.mode === "modeAAppend" ? "FV:GA" : "D:I",
       noteRowsWritten: req.exportOptions.writeNoteLech ? req.discrepancyLogs.length : 0,
       newMasterRowsAdded: req.rows.filter((r) => r.isNewMasterItem).length,
@@ -775,35 +940,71 @@ export const devPreviewMock = {
 
   listMasterItems: async () => [...mockMasterItems],
   upsertMasterItem: async (item: MasterItem) => {
-    const saved = { ...item, id: item.id ?? Date.now() };
-    const idx = mockMasterItems.findIndex((m) => m.itemId === saved.itemId);
+    const code = item.itemId.trim().toUpperCase();
+    const saved = { ...item, itemId: code, id: item.id ?? Date.now() };
+    const idx = mockMasterItems.findIndex((m) => m.itemId.toUpperCase() === code);
     if (idx >= 0) mockMasterItems[idx] = saved;
     else mockMasterItems = [...mockMasterItems, saved];
     return saved;
   },
   deleteMasterItem: async (itemId: string) => {
-    mockMasterItems = mockMasterItems.filter((m) => m.itemId !== itemId);
+    const code = itemId.trim().toUpperCase();
+    mockMasterItems = mockMasterItems.filter((m) => m.itemId.toUpperCase() !== code);
+    mockAliases = mockAliases.filter((a) => a.targetItemId.toUpperCase() !== code);
   },
   syncMasterFromWorkbook: async () => mockMasterItems.length,
 
   listSkuAliases: async () => [...mockAliases],
   upsertSkuAlias: async (alias: SkuAlias) => {
-    const saved = { ...alias, id: alias.id ?? Date.now() };
-    const idx = mockAliases.findIndex((a) => a.sourceCode === saved.sourceCode);
+    const src = alias.sourceCode.trim().toUpperCase();
+    const tgt = alias.targetItemId.trim().toUpperCase();
+    if (!src || !tgt) {
+      throw new Error("Mã nguồn và mã đích Alias không được để trống.");
+    }
+    if (src === tgt) {
+      throw new Error(`Mã Alias '${src}' không thể tự ánh xạ vào chính nó.`);
+    }
+    const saved = {
+      ...alias,
+      sourceCode: src,
+      targetItemId: tgt,
+      id: alias.id ?? Date.now(),
+    };
+    const idx = mockAliases.findIndex((a) => a.sourceCode.toUpperCase() === src);
     if (idx >= 0) mockAliases[idx] = saved;
     else mockAliases = [...mockAliases, saved];
     return saved;
   },
   deleteSkuAlias: async (sourceCode: string) => {
-    mockAliases = mockAliases.filter((a) => a.sourceCode !== sourceCode);
+    const code = sourceCode.trim().toUpperCase();
+    mockAliases = mockAliases.filter((a) => a.sourceCode.toUpperCase() !== code);
   },
 
   listExclusionRules: async () => [...mockExclusions],
   upsertExclusionRule: async (rule: ExclusionRule) => {
-    const saved = { ...rule, id: rule.id ?? Date.now() };
-    const idx = mockExclusions.findIndex((r) => r.id === saved.id);
-    if (idx >= 0) mockExclusions[idx] = saved;
-    else mockExclusions = [...mockExclusions, saved];
+    const pattern = rule.pattern.trim();
+    if (!pattern) {
+      throw new Error("Giá trị mẫu của quy tắc loại trừ không được để trống.");
+    }
+    const existingById =
+      rule.id != null ? mockExclusions.findIndex((r) => r.id === rule.id) : -1;
+    if (existingById >= 0) {
+      const saved = { ...rule, pattern };
+      mockExclusions[existingById] = saved;
+      return saved;
+    }
+    const existingByKey = mockExclusions.findIndex(
+      (r) =>
+        r.ruleType === rule.ruleType &&
+        r.pattern.trim().toUpperCase() === pattern.toUpperCase(),
+    );
+    if (existingByKey >= 0) {
+      const saved = { ...mockExclusions[existingByKey], isActive: rule.isActive };
+      mockExclusions[existingByKey] = saved;
+      return saved;
+    }
+    const saved = { ...rule, pattern, id: Date.now() };
+    mockExclusions = [...mockExclusions, saved];
     return saved;
   },
   deleteExclusionRule: async (id: number) => {
@@ -829,6 +1030,7 @@ export const devPreviewMock = {
       nhapPaths: [SAMPLE_DEMO_PATHS[1]],
       salesPath: SAMPLE_DEMO_PATHS[2],
       xuatPaths: [SAMPLE_DEMO_PATHS[3]],
+      kitchenLossPaths: [],
       kiemkePath: SAMPLE_DEMO_PATHS[4],
       overrides: {},
       discrepancyNotes: {},
@@ -838,9 +1040,9 @@ export const devPreviewMock = {
         sourceMode: found.summary.sourceMode,
         rows: found.lines,
         summary: {
-          totalItems: found.summary.totalItems,
-          matchedCount: found.summary.matchedCount,
-          discrepancyCount: found.summary.discrepancyCount,
+          totalItems: found.lines.length,
+          matchedCount: found.lines.filter((r) => Math.abs(r.diff) < 1e-6).length,
+          discrepancyCount: found.lines.filter((r) => Math.abs(r.diff) >= 1e-6).length,
           missingCount: found.lines.filter((r) => r.diff > 1e-6).length,
           surplusCount: found.lines.filter((r) => r.diff < -1e-6).length,
           overriddenCount: found.lines.filter((r) => r.overriddenFields.length > 0).length,

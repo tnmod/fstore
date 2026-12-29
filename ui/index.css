@@ -4,8 +4,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -38,79 +38,75 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-active: var(--sidebar-active);
   --color-sidebar-active-foreground: var(--sidebar-active-foreground);
-
-  --color-brand-gold: var(--brand-gold);
-  --color-brand-gold-soft: var(--brand-gold-soft);
-  --color-brand-gold-foreground: var(--brand-gold-foreground);
 }
 
-/* Artisanal Parisian Ops Studio — Complete Light & Dark OKLCH Tokens */
+/* Vercel Dashboard (Geist Design System) × Linear Operational Density */
 :root {
   color-scheme: light dark;
-  --radius: 0.65rem;
+  --radius: 0.5rem;
 
-  /* Light mode: crisp porcelain canvas + Parisian Navy + Brioche Gold */
-  --background: oklch(0.972 0.005 247);          /* #F6F7F9 */
-  --foreground: oklch(0.205 0.025 256);          /* deep navy slate */
-  --card: oklch(1 0 0);                          /* #FFFFFF */
-  --card-foreground: oklch(0.205 0.025 256);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.205 0.025 256);
+  /* Light Mode — Crisp Monochrome Chrome */
+  --background: #fafafa;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
 
-  --primary: oklch(0.325 0.075 254);             /* Parisian Navy #1D3557 */
-  --primary-foreground: oklch(0.985 0.003 247);
+  --primary: #09090b;
+  --primary-foreground: #ffffff;
+  --primary-hover: #27272a;
 
-  --secondary: oklch(0.945 0.008 247);
-  --secondary-foreground: oklch(0.27 0.03 255);
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
 
-  --muted: oklch(0.948 0.007 247);
-  --muted-foreground: oklch(0.49 0.02 255);
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --secondary-ink: #52525b;
 
-  --accent: oklch(0.935 0.015 247);
-  --accent-foreground: oklch(0.22 0.035 255);
+  --accent: #f4f4f5;
+  --accent-foreground: #09090b;
 
-  --destructive: oklch(0.555 0.215 27);
-  --destructive-foreground: oklch(0.99 0 0);
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
 
-  --border: oklch(0.898 0.01 250);
-  --input: oklch(0.875 0.012 250);
-  --ring: oklch(0.50 0.095 254);
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #09090b;
 
-  /* Tonal Sidebar — harmonious with Light mode (no harsh black wall) */
-  --sidebar: oklch(0.948 0.009 250);             /* #EEF0F5 */
-  --sidebar-foreground: oklch(0.24 0.028 256);
-  --sidebar-muted: oklch(0.50 0.022 256);
-  --sidebar-border: oklch(0.885 0.012 250);
-  --sidebar-active: oklch(1 0 0);
-  --sidebar-active-foreground: oklch(0.285 0.08 254);
+  --sidebar: #fafafa;
+  --sidebar-foreground: #18181b;
+  --sidebar-muted: #71717a;
+  --sidebar-border: #e4e4e7;
+  --sidebar-active: #ffffff;
+  --sidebar-active-foreground: #09090b;
 
-  /* Brioche Gold brand accent */
-  --brand-gold: oklch(0.585 0.145 58);           /* #B4691E */
-  --brand-gold-soft: oklch(0.945 0.045 78);
-  --brand-gold-foreground: oklch(0.38 0.1 55);
+  /* Semantic Reconciliation Tokens (strictly reserved for anomalies) */
+  --diff-missing-bg: #fef2f2;
+  --diff-missing-fg: #dc2626;
+  --diff-missing-border: #fecaca;
 
-  /* Semantic reconciliation tokens */
-  --diff-missing-bg: #dc2626;
-  --diff-missing-fg: #ffffff;
-  --diff-surplus-bg: #fde047;
-  --diff-surplus-fg: #1c1917;
-  --diff-surplus-border: #eab308;
-  --diff-ok-bg: oklch(0.945 0.048 158);
-  --diff-ok-fg: oklch(0.36 0.115 158);
-  --diff-ok-border: oklch(0.865 0.07 158);
+  --diff-surplus-bg: #fffbeb;
+  --diff-surplus-fg: #b45309;
+  --diff-surplus-border: #fde68a;
 
-  --override-bg: #f4b084;
-  --override-bg-soft: rgba(244, 176, 132, 0.22);
-  --override-bg-solid: #fdece1;
+  --diff-ok-fg: #059669;
+
+  --override-accent: #f4b084;
+  --override-bg: #fff7ed;
+  --override-bg-soft: rgba(244, 176, 132, 0.25);
+  --override-bg-solid: #fff7ed;
+  --override-border: #f4b084;
+  --override-fg: #9a3412;
+
+  /* Opaque row surfaces so sticky columns never bleed horizontally scrolled text */
   --highlight-bg-solid: #fffbeb;
-  --row-hover-solid: #f2f4f7;
-  --override-border: #d68149;
-  --override-fg: #1f2937;
+  --row-hover-solid: #f4f4f5;
 
-  /* Scrollbars (3:1+ thumb contrast) */
-  --scrollbar-track: #eef1f5;
-  --scrollbar-thumb: #94a3b8;
-  --scrollbar-thumb-hover: #64748b;
+  /* Scrollbars */
+  --scrollbar-track: #fafafa;
+  --scrollbar-thumb: #d4d4d8;
+  --scrollbar-thumb-hover: #a1a1aa;
 
   accent-color: var(--primary);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -126,67 +122,68 @@
 .dark {
   color-scheme: dark;
 
-  /* Night-shift OLED-friendly midnight navy */
-  --background: oklch(0.165 0.02 260);           /* #0B0F17 */
-  --foreground: oklch(0.935 0.008 250);
-  --card: oklch(0.205 0.022 258);                /* #121824 */
-  --card-foreground: oklch(0.935 0.008 250);
-  --popover: oklch(0.225 0.024 258);
-  --popover-foreground: oklch(0.945 0.008 250);
+  /* Vercel Geist Dark — Late-night shift closing */
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #111111;
+  --card-foreground: #fafafa;
+  --popover: #141414;
+  --popover-foreground: #fafafa;
 
-  --primary: oklch(0.645 0.16 255);              /* Luminous Parisian cobalt */
-  --primary-foreground: oklch(0.99 0 0);
+  --primary: #fafafa;
+  --primary-foreground: #09090b;
+  --primary-hover: #e4e4e7;
 
-  --secondary: oklch(0.258 0.024 258);
-  --secondary-foreground: oklch(0.92 0.01 250);
+  --secondary: #18181b;
+  --secondary-foreground: #fafafa;
 
-  --muted: oklch(0.245 0.022 258);
-  --muted-foreground: oklch(0.69 0.02 255);
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+  --secondary-ink: #d4d4d8;
 
-  --accent: oklch(0.275 0.028 258);
-  --accent-foreground: oklch(0.955 0.008 250);
+  --accent: #18181b;
+  --accent-foreground: #fafafa;
 
-  --destructive: oklch(0.63 0.21 25);
-  --destructive-foreground: oklch(0.99 0 0);
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
 
-  --border: oklch(0.305 0.022 258);
-  --input: oklch(0.32 0.024 258);
-  --ring: oklch(0.66 0.15 255);
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #fafafa;
 
-  --sidebar: oklch(0.185 0.022 258);             /* #0E131E */
-  --sidebar-foreground: oklch(0.90 0.012 250);
-  --sidebar-muted: oklch(0.62 0.02 255);
-  --sidebar-border: oklch(0.27 0.022 258);
-  --sidebar-active: oklch(0.255 0.032 258);
-  --sidebar-active-foreground: oklch(0.96 0.008 250);
+  --sidebar: #0a0a0a;
+  --sidebar-foreground: #e4e4e7;
+  --sidebar-muted: #a1a1aa;
+  --sidebar-border: #27272a;
+  --sidebar-active: #18181b;
+  --sidebar-active-foreground: #fafafa;
 
-  --brand-gold: oklch(0.755 0.145 72);           /* Warm Brioche Gold #E09F4B */
-  --brand-gold-soft: oklch(0.295 0.055 68);
-  --brand-gold-foreground: oklch(0.86 0.12 75);
+  /* High-contrast dark semantic tokens */
+  --diff-missing-bg: #2a1215;
+  --diff-missing-fg: #f87171;
+  --diff-missing-border: #7f1d1d;
 
-  /* High-contrast night-shift reconciliation tokens */
-  --diff-missing-bg: #ef4444;
-  --diff-missing-fg: #ffffff;
-  --diff-surplus-bg: #facc15;
-  --diff-surplus-fg: #111827;
-  --diff-surplus-border: #ca8a04;
-  --diff-ok-bg: oklch(0.27 0.055 160);
-  --diff-ok-fg: oklch(0.82 0.12 160);
-  --diff-ok-border: oklch(0.38 0.08 160);
+  --diff-surplus-bg: #2a1f0b;
+  --diff-surplus-fg: #fbbf24;
+  --diff-surplus-border: #78350f;
 
-  --override-bg: #f4b084;
-  --override-bg-soft: rgba(244, 176, 132, 0.14);
-  --override-bg-solid: #2b211f;
-  --highlight-bg-solid: #2b2416;
-  --row-hover-solid: #1a2232;
-  --override-border: #e29564;
-  --override-fg: #171717;
+  --diff-ok-fg: #34d399;
 
-  --scrollbar-track: #111827;
-  --scrollbar-thumb: #475569;
-  --scrollbar-thumb-hover: #64748b;
+  --override-accent: #e29564;
+  --override-bg: #271c14;
+  --override-bg-soft: rgba(244, 176, 132, 0.16);
+  --override-bg-solid: #231912;
+  --override-border: #c27848;
+  --override-fg: #fdba74;
 
-  accent-color: var(--brand-gold);
+  --highlight-bg-solid: #261f0d;
+  --row-hover-solid: #18181b;
+
+  --scrollbar-track: #0a0a0a;
+  --scrollbar-thumb: #3f3f46;
+  --scrollbar-thumb-hover: #52525b;
+
+  accent-color: var(--primary);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
@@ -202,9 +199,16 @@
     text-rendering: optimizeLegibility;
   }
 
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-tap-highlight-color: transparent;
   }
 
   button:not(:disabled),
@@ -216,10 +220,18 @@
   label:has(> input[type="checkbox"]:not(:disabled)),
   label:has(> button[role="checkbox"]:not(:disabled)) {
     cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  /* Native date picker & select contrast in dark mode */
+  select,
+  input[type="date"] {
+    background-color: var(--card);
+    color: var(--foreground);
   }
 }
 
-/* Modern scrollbars with accessible 3:1+ contrast & legacy WebKit fallback */
+/* Monochrome thin scrollbars with legacy WebKit fallback */
 .scroller,
 main,
 [data-slot="table-container"],
@@ -240,8 +252,8 @@ main,
   main::-webkit-scrollbar,
   [data-slot="table-container"]::-webkit-scrollbar,
   [data-slot="scroll-area-viewport"]::-webkit-scrollbar {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
   }
 
   .scroller::-webkit-scrollbar-track,
@@ -260,7 +272,6 @@ main,
   }
 }
 
-/* Subtle dropzone drag-over pulse & reduced-motion guard */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

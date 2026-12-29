@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS reconciliation_lines (
     ban_final REAL NOT NULL DEFAULT 0,
     xuat_huy_raw REAL NOT NULL DEFAULT 0,
     xuat_huy_final REAL NOT NULL DEFAULT 0,
+    xuat_huy_total REAL NOT NULL DEFAULT 0,
+    xuat_huy_kitchen REAL NOT NULL DEFAULT 0,
+    kitchen_loss_breakdown_json TEXT,
     closing_raw REAL NOT NULL DEFAULT 0,
     closing_final REAL NOT NULL DEFAULT 0,
     diff REAL NOT NULL DEFAULT 0,
@@ -98,14 +101,23 @@ CREATE TABLE IF NOT EXISTS discrepancy_logs (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Default SKU Alias (real store data: POS VN102159 -> warehouse VN201074)
+-- Default SKU Alias (real store data: POS VN102159 -> VN201074, VN102160 -> VN201075)
 INSERT OR IGNORE INTO sku_aliases (source_code, target_item_id, source_name_hint, applies_to, note)
 VALUES (
     'VN102159',
     'VN201074',
     'CARAMEL WALNUT POUND CAKE',
     'ALL',
-    'Cặp mã POS và mã kho CK mặc định (cùng loại bánh). Kiểm tra thêm VN201075 khi phát sinh bán.'
+    'Cặp mã POS và mã kho CK mặc định (cùng loại bánh).'
+);
+
+INSERT OR IGNORE INTO sku_aliases (source_code, target_item_id, source_name_hint, applies_to, note)
+VALUES (
+    'VN102160',
+    'VN201075',
+    'CHOCOLATE POUND CAKE',
+    'ALL',
+    'Cặp mã POS và mã kho CK mặc định (cùng loại bánh Chocolate Pound Cake).'
 );
 
 -- Default Exclusion Rules (5 types; NOTE: Master List Left Join always runs FIRST!)
@@ -119,13 +131,19 @@ INSERT OR IGNORE INTO exclusion_rules (rule_type, pattern, is_active) VALUES
     ('GROUP', 'TEA', 1),
     ('GROUP', 'OTHERS DRINK', 1),
     ('GROUP', 'NON FOOD (MERCH)', 1),
+    ('GROUP', 'SUPPLIES', 1),
+    ('GROUP', 'MERCHANSIDE', 1),
+    ('GROUP', '1700', 1),
     ('CATEGORY', 'Drinks', 1),
     ('CATEGORY', 'Merchandise', 1),
     ('NAME_CONTAINS', '(B2B)', 1),
     ('NAME_CONTAINS', '(CK)', 1),
+    ('NAME_CONTAINS', '(SEMI)', 1),
     ('CODE_PREFIX', 'MY5', 1),
     ('CODE_PREFIX', 'VN200', 1),
     ('CODE_PREFIX', 'VN6', 1),
     ('CODE_PREFIX', 'VN7', 1),
     ('CODE_PREFIX', 'VN8', 1),
-    ('CODE_PREFIX', 'P0', 1);
+    ('CODE_PREFIX', 'VN9', 1),
+    ('CODE_PREFIX', 'P0', 1),
+    ('CODE_PREFIX', 'ST', 1);

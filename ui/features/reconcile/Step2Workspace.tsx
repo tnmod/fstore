@@ -1,13 +1,7 @@
 import { useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  Search,
-} from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowLeft, ArrowRight, Search } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -17,35 +11,69 @@ import { WarningsTab } from "@/features/reconcile/WarningsTab";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
 
-type FilterMode = "all" | "diff" | "missing" | "surplus" | "overridden" | "warning";
+type FilterMode =
+  | "all"
+  | "matched"
+  | "diff"
+  | "missing"
+  | "surplus"
+  | "overridden"
+  | "warning";
 
 export function Step2Workspace() {
   const result = useReconcileStore((s) => s.result);
   const setStep = useReconcileStore((s) => s.setStep);
+  const error = useReconcileStore((s) => s.error);
+  const setError = useReconcileStore((s) => s.setError);
 
   const [tab, setTab] = useState<"table" | "discrepancy" | "warnings">("table");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [query, setQuery] = useState("");
   const [highlightItemId, setHighlightItemId] = useState<string | null>(null);
 
-  const warningItemIds = useMemo(() => {
-    const s = new Set<string>();
+  const warningsByItemId = useMemo(() => {
+    const map = new Map<string, string[]>();
     for (const w of result?.warnings ?? []) {
-      s.add(w.itemId);
+      const list = map.get(w.itemId) ?? [];
+      list.push(w.kind === "BOM_ANOMALY" ? `BOM: ${w.message}` : w.message);
+      map.set(w.itemId, list);
     }
-    return s;
+    return map;
   }, [result?.warnings]);
+
+  const warningKindByItemId = useMemo(() => {
+    const map = new Map<string, "BOM" | "WARN">();
+    for (const w of result?.warnings ?? []) {
+      if (w.kind === "BOM_ANOMALY") {
+        map.set(w.itemId, "BOM");
+      } else if (
+        w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT" &&
+        map.get(w.itemId) !== "BOM"
+      ) {
+        map.set(w.itemId, "WARN");
+      } else if (!map.has(w.itemId)) {
+        map.set(w.itemId, "WARN");
+      }
+    }
+    return map;
+  }, [result?.warnings]);
+
+  const warningRowCount = useMemo(() => {
+    if (!result) return 0;
+    return result.rows.filter((r) => warningsByItemId.has(r.itemId)).length;
+  }, [result, warningsByItemId]);
 
   const filteredRows = useMemo(() => {
     if (!result) return [];
     const q = query.trim().toLowerCase();
     return result.rows.filter((r) => {
+      if (filterMode === "matched" && Math.abs(r.diff) > 1e-6) return false;
       if (filterMode === "diff" && Math.abs(r.diff) <= 1e-6) return false;
       if (filterMode === "missing" && r.diff <= 1e-6) return false;
       if (filterMode === "surplus" && r.diff >= -1e-6) return false;
       if (filterMode === "overridden" && r.overriddenFields.length === 0)
         return false;
-      if (filterMode === "warning" && !warningItemIds.has(r.itemId))
+      if (filterMode === "warning" && !warningsByItemId.has(r.itemId))
         return false;
       if (q) {
         return (
@@ -55,7 +83,7 @@ export function Step2Workspace() {
       }
       return true;
     });
-  }, [result, filterMode, query, warningItemIds]);
+  }, [result, filterMode, query, warningsByItemId]);
 
   if (!result) return null;
 
@@ -71,209 +99,279 @@ export function Step2Workspace() {
     }, 2800);
   };
 
-  const kpiCards = [
-    {
-      key: "all",
-      label: "Tổng SKU",
-      value: summary.totalItems,
-      accent: "border-t-primary",
-      valueCls: "text-foreground",
-      active: tab === "table" && filterMode === "all",
-      onClick: () => {
-        setTab("table");
-        setFilterMode("all");
-      },
-    },
-    {
-      key: "matched",
-      label: "Khớp (= 0)",
-      value: summary.matchedCount,
-      accent: "border-t-emerald-500",
-      valueCls: "text-emerald-700 dark:text-emerald-400",
-      active: false,
-      onClick: () => {
-        setTab("table");
-        setFilterMode("all");
-      },
-    },
-    {
-      key: "missing",
-      label: "Thiếu (> 0)",
-      value: summary.missingCount,
-      accent: "border-t-[#dc2626] dark:border-t-[#ef4444]",
-      valueCls: "text-red-600 dark:text-red-400",
-      active: tab === "table" && filterMode === "missing",
-      onClick: () => {
-        setTab("table");
-        setFilterMode(filterMode === "missing" ? "all" : "missing");
-      },
-    },
-    {
-      key: "surplus",
-      label: "Dư (< 0)",
-      value: summary.surplusCount,
-      accent: "border-t-amber-400",
-      valueCls: "text-amber-700 dark:text-yellow-300",
-      active: tab === "table" && filterMode === "surplus",
-      onClick: () => {
-        setTab("table");
-        setFilterMode(filterMode === "surplus" ? "all" : "surplus");
-      },
-    },
-    {
-      key: "overridden",
-      label: "Đã sửa tay",
-      value: summary.overriddenCount,
-      accent: "border-t-[#d68149]",
-      valueCls: "text-orange-700 dark:text-[#f4b084]",
-      active: tab === "table" && filterMode === "overridden",
-      onClick: () => {
-        setTab("table");
-        setFilterMode(filterMode === "overridden" ? "all" : "overridden");
-      },
-    },
-    {
-      key: "warnings",
-      label: `Cảnh báo · Lọc ${summary.excludedCount}`,
-      value: summary.warningCount,
-      accent: "border-t-sky-500",
-      valueCls:
-        summary.warningCount > 0
-          ? "text-sky-700 dark:text-sky-400"
-          : "text-foreground",
-      active: tab === "warnings",
-      onClick: () => setTab("warnings"),
-    },
-  ];
-
   return (
-    <div className="space-y-4 max-w-[1440px] mx-auto">
+    <div className="flex-1 min-h-0 flex flex-col gap-2.5 w-full">
+      {error ? (
+        <Alert variant="destructive" className="shrink-0">
+          <AlertCircle strokeWidth={1.75} aria-hidden="true" />
+          <AlertTitle>Không thể tính lại đối chiếu</AlertTitle>
+          <AlertDescription className="flex items-start justify-between gap-4 w-full">
+            <span>{error}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs shrink-0"
+              onClick={() => setError(null)}
+            >
+              Đóng
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       {summary.dateGapWarning ? (
-        <Alert variant="warning">
-          <AlertTriangle />
+        <Alert variant="warning" className="shrink-0">
+          <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
           <AlertTitle>Lưu ý nguồn tồn đầu kỳ</AlertTitle>
           <AlertDescription>{summary.dateGapWarning}</AlertDescription>
         </Alert>
       ) : null}
 
-      {/* Interactive KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        {kpiCards.map((k) => (
-          <button
-            key={k.key}
-            type="button"
-            onClick={k.onClick}
-            className={cn(
-              "text-left rounded-xl border border-border/80 border-t-[3px] bg-card px-3.5 py-2.5 shadow-xs transition-all hover:bg-accent/50",
-              k.accent,
-              k.active && "ring-2 ring-ring/45 bg-accent/40",
-            )}
-          >
-            <div className="text-[11px] text-muted-foreground font-medium truncate">
-              {k.label}
-            </div>
-            <div
+      {/* Sleek Single-Row Vercel Metric Strip */}
+      <div
+        role="group"
+        aria-label="Chỉ số tổng hợp phiên đối chiếu"
+        className="shrink-0 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border rounded-lg border border-border bg-card overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setTab("table");
+            setFilterMode("all");
+          }}
+          className={cn(
+            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
+            tab === "table" && filterMode === "all" && "bg-muted/50",
+          )}
+        >
+          <span className="text-xs text-muted-foreground font-medium">
+            Tổng số
+          </span>
+          <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+            {summary.totalItems}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTab("table");
+            setFilterMode(filterMode === "matched" ? "all" : "matched");
+          }}
+          className={cn(
+            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
+            tab === "table" && filterMode === "matched" && "bg-muted/50",
+          )}
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+            <span
+              aria-hidden="true"
+              className="size-1.5 rounded-full bg-[var(--diff-ok-fg)]"
+            />
+            Khớp
+          </span>
+          <span className="font-mono text-sm font-semibold tabular-nums text-[var(--diff-ok-fg)]">
+            {summary.matchedCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTab("table");
+            setFilterMode(filterMode === "diff" ? "all" : "diff");
+          }}
+          className={cn(
+            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
+            tab === "table" &&
+              (filterMode === "diff" ||
+                filterMode === "missing" ||
+                filterMode === "surplus") &&
+              "bg-muted/50",
+          )}
+        >
+          <span className="text-xs text-muted-foreground font-medium whitespace-nowrap">
+            Bị lệch
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-mono tabular-nums text-muted-foreground hidden sm:inline">
+              <span className="text-[var(--diff-missing-fg)]">
+                +{summary.missingCount}
+              </span>
+              {" / "}
+              <span className="text-[var(--diff-surplus-fg)]">
+                −{summary.surplusCount}
+              </span>
+            </span>
+            <span
               className={cn(
-                "text-2xl font-bold tracking-tight tabular-nums leading-tight mt-0.5",
-                k.valueCls,
+                "font-mono text-sm font-semibold tabular-nums",
+                summary.discrepancyCount > 0
+                  ? "text-[var(--diff-missing-fg)]"
+                  : "text-foreground",
               )}
             >
-              {k.value}
-            </div>
-          </button>
-        ))}
+              {summary.discrepancyCount}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("warnings")}
+          className={cn(
+            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
+            tab === "warnings" && "bg-muted/50",
+          )}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs text-muted-foreground font-medium whitespace-nowrap">
+              Cần kiểm tra
+            </span>
+            <span className="text-[10px] text-muted-foreground/80 font-mono tabular-nums hidden xl:inline truncate">
+              (Đã sửa {summary.overriddenCount} · Bỏ qua {summary.excludedCount})
+            </span>
+          </div>
+          <span
+            className={cn(
+              "font-mono text-sm font-semibold tabular-nums",
+              summary.warningCount > 0
+                ? "text-[var(--diff-surplus-fg)]"
+                : "text-foreground",
+            )}
+          >
+            {summary.warningCount}
+          </span>
+        </button>
       </div>
 
-      {/* Main Workspace Tabs */}
+      {/* Underline Tabs & Primary Actions */}
       <Tabs
         value={tab}
         onValueChange={(v) => setTab(v as "table" | "discrepancy" | "warnings")}
+        className="flex-1 min-h-0 flex flex-col gap-2"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border">
+          <TabsList className="border-b-0">
             <TabsTrigger value="table">
-              Bảng đối chiếu ({result.rows.length})
+              Bảng đối chiếu
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {result.rows.length}
+              </span>
             </TabsTrigger>
             <TabsTrigger value="discrepancy">
-              Lệch ≠ 0
+              Chênh lệch
               {summary.discrepancyCount > 0 ? (
-                <Badge className="ml-1 bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] h-4.5 min-w-4.5 px-1 text-[10px] tabular-nums rounded-full">
+                <span className="inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full border border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] text-[10px] font-semibold font-mono tabular-nums leading-none">
                   {summary.discrepancyCount}
-                </Badge>
+                </span>
               ) : null}
             </TabsTrigger>
             <TabsTrigger value="warnings">
-              Cảnh báo V1–V3
+              Cần kiểm tra
               {summary.warningCount > 0 ? (
-                <Badge className="ml-1 bg-brand-gold text-white h-4.5 min-w-4.5 px-1 text-[10px] tabular-nums rounded-full">
+                <span className="inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] text-[10px] font-semibold font-mono tabular-nums leading-none">
                   {summary.warningCount}
-                </Badge>
+                </span>
               ) : null}
             </TabsTrigger>
           </TabsList>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 pb-1">
             <Button variant="outline" size="sm" onClick={() => setStep(1)}>
-              <ArrowLeft className="size-3.5" />
-              Nhập lại file
+              <ArrowLeft strokeWidth={1.75} aria-hidden="true" />
+              Chọn lại file
             </Button>
-            <Button
-              size="sm"
-              className="bg-brand-gold hover:opacity-90 text-white font-medium"
-              onClick={() => setStep(3)}
-            >
-              Chốt &amp; Xuất Excel
-              <ArrowRight className="size-3.5" />
+            <Button size="sm" onClick={() => setStep(3)}>
+              Xuất dữ liệu
+              <ArrowRight strokeWidth={1.75} aria-hidden="true" />
             </Button>
           </div>
         </div>
 
-        <TabsContent value="table" className="space-y-2.5 mt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-1.5 flex-wrap">
+        <TabsContent
+          value="table"
+          className="flex-1 min-h-0 flex flex-col gap-2"
+        >
+          {/* Compact Filter & Search Toolbar */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1 flex-wrap">
               {(
                 [
-                  ["all", "Tất cả"],
-                  ["diff", `Chỉ lệch (${summary.discrepancyCount})`],
-                  ["overridden", `Đã sửa tay (${summary.overriddenCount})`],
-                  ["warning", `Có cảnh báo (${warningItemIds.size})`],
+                  ["all", "Tất cả", result.rows.length],
+                  ["matched", "Khớp", summary.matchedCount],
+                  ["diff", "Bị lệch", summary.discrepancyCount],
+                  ["missing", "Thiếu", summary.missingCount],
+                  ["surplus", "Dư", summary.surplusCount],
+                  ["overridden", "Đã sửa", summary.overriddenCount],
+                  ["warning", "Cần xem", warningRowCount],
                 ] as const
-              ).map(([mode, label]) => (
-                <Button
+              ).map(([mode, label, count]) => (
+                <button
                   key={mode}
-                  size="sm"
-                  variant={filterMode === mode ? "default" : "outline"}
-                  className="h-8 text-xs"
+                  type="button"
                   onClick={() => setFilterMode(mode)}
+                  className={cn(
+                    "h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 transition-[color,background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                    filterMode === mode
+                      ? "bg-foreground text-background border-foreground"
+                      : "bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/60",
+                  )}
                 >
-                  {label}
-                </Button>
+                  <span>{label}</span>
+                  <span
+                    className={cn(
+                      "font-mono tabular-nums text-[10px]",
+                      filterMode === mode
+                        ? "text-background/75"
+                        : "text-muted-foreground/80",
+                    )}
+                  >
+                    {count}
+                  </span>
+                </button>
               ))}
             </div>
 
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="hidden xl:flex items-center gap-3 text-[11px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2.5 rounded-sm bg-[var(--diff-missing-bg)] inline-block" />
-                  Thiếu (&gt;0)
+            <div className="flex items-center gap-3">
+              <div className="hidden xl:flex items-center gap-2.5 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    aria-hidden="true"
+                    className="size-2 rounded-xs bg-[var(--diff-missing-bg)] border border-[var(--diff-missing-border)]"
+                  />
+                  Thiếu
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2.5 rounded-sm bg-[var(--diff-surplus-bg)] border border-[var(--diff-surplus-border)] inline-block" />
-                  Dư (&lt;0)
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    aria-hidden="true"
+                    className="size-2 rounded-xs bg-[var(--diff-surplus-bg)] border border-[var(--diff-surplus-border)]"
+                  />
+                  Dư
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2.5 rounded-sm bg-[var(--override-bg)] border border-[var(--override-border)] inline-block" />
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    aria-hidden="true"
+                    className="size-2 rounded-xs bg-[var(--override-bg)] border border-[var(--override-border)]"
+                  />
                   Sửa tay
                 </span>
               </div>
 
-              <div className="relative w-64">
-                <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <div className="relative w-60">
+                <Search
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                />
                 <Input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Tìm mã hoặc tên bánh..."
-                  className="h-8 pl-8 text-xs bg-card"
+                  placeholder="Tìm mã hoặc tên bánh…"
+                  aria-label="Tìm mã hoặc tên bánh"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-7 pl-8 text-xs bg-card"
                 />
               </div>
             </div>
@@ -281,16 +379,17 @@ export function Step2Workspace() {
 
           <ReconcileTable
             rows={filteredRows}
-            warningItemIds={warningItemIds}
+            warningsByItemId={warningsByItemId}
+            warningKindByItemId={warningKindByItemId}
             highlightItemId={highlightItemId}
           />
         </TabsContent>
 
-        <TabsContent value="discrepancy" className="mt-3">
+        <TabsContent value="discrepancy" className="overflow-y-auto pb-4">
           <DiscrepancyTab />
         </TabsContent>
 
-        <TabsContent value="warnings" className="mt-3">
+        <TabsContent value="warnings" className="overflow-y-auto pb-4">
           <WarningsTab onJumpToRow={handleJumpToRow} />
         </TabsContent>
       </Tabs>

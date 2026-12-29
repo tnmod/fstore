@@ -9,17 +9,11 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -62,6 +56,12 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
 
   if (!result) return null;
 
+  const v0Kitchen = result.warnings.filter(
+    (w) =>
+      w.kind === "MISSING_EXPORT_REPORT_FOR_KITCHEN_LOSS" ||
+      w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT" ||
+      w.kind === "NON_KITCHEN_WASTE_VOUCHER",
+  );
   const v1 = result.warnings.filter(
     (w) =>
       w.kind === "DECIMAL_QUANTITY" ||
@@ -74,18 +74,23 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
 
   if (result.warnings.length === 0) {
     return (
-      <Card className="border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/25">
-        <CardContent className="py-12 text-center space-y-2">
-          <CheckCircle2 className="size-10 text-emerald-600 dark:text-emerald-400 mx-auto" />
-          <div className="font-semibold text-emerald-900 dark:text-emerald-200">
-            Không có cảnh báo dữ liệu V1–V3 nào!
-          </div>
-          <p className="text-xs text-emerald-800/80 dark:text-emerald-300/80">
-            Đã tự động lọc {result.summary.excludedCount} mã NVL / đồ uống / B2B
-            / (CK).
-          </p>
-        </CardContent>
-      </Card>
+      <div className="rounded-lg border border-border bg-card py-14 text-center space-y-2">
+        <CheckCircle2
+          strokeWidth={1.75}
+          aria-hidden="true"
+          className="size-8 text-[var(--diff-ok-fg)] mx-auto"
+        />
+        <div className="text-sm font-semibold text-foreground">
+          Không có mục nào cần kiểm tra thêm
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Đã tự bỏ qua{" "}
+          <span className="font-mono tabular-nums">
+            {result.summary.excludedCount}
+          </span>{" "}
+          mã nguyên liệu, đồ uống và hàng sỉ.
+        </p>
+      </div>
     );
   }
 
@@ -103,9 +108,20 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
         appliesTo: "ALL",
         note: "Gắn nhanh từ cảnh báo V3",
       });
-      await runReconciliation();
+      const ok = await runReconciliation();
+      if (ok) {
+        toast.success(`Đã gộp mã ${sourceCode} → ${targetItemId} và tính lại`);
+      } else {
+        const msg =
+          useReconcileStore.getState().error ??
+          "Đã lưu cặp mã nhưng không thể tính lại.";
+        setActionError(msg);
+        toast.error(msg);
+      }
     } catch (err) {
-      setActionError(String(err));
+      const msg = String(err);
+      setActionError(msg);
+      toast.error(msg);
     }
   };
 
@@ -117,20 +133,46 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
         pattern: itemId,
         isActive: true,
       });
-      await runReconciliation();
+      const ok = await runReconciliation();
+      if (ok) {
+        toast.success(`Đã bỏ qua mã ${itemId} ở những lần sau`);
+      } else {
+        const msg =
+          useReconcileStore.getState().error ??
+          "Đã lưu nhưng không thể tính lại.";
+        setActionError(msg);
+        toast.error(msg);
+      }
     } catch (err) {
-      setActionError(String(err));
+      const msg = String(err);
+      setActionError(msg);
+      toast.error(msg);
     }
   };
 
   const handleAddToMaster = async (w: ValidationWarning) => {
     setActionError(null);
-    await addMasterItemAndRerun({
-      itemId: w.itemId,
-      itemName: w.itemName,
-      unitId: w.unitId ?? "CAI",
-      productGroup: null,
-    });
+    try {
+      const ok = await addMasterItemAndRerun({
+        itemId: w.itemId,
+        itemName: w.itemName,
+        unitId: w.unitId ?? "CAI",
+        productGroup: null,
+      });
+      if (ok) {
+        toast.success(`Đã thêm ${w.itemId} vào danh mục và tính lại`);
+      } else {
+        const msg =
+          useReconcileStore.getState().error ??
+          "Không thể thêm vào danh mục và tính lại.";
+        setActionError(msg);
+        toast.error(msg);
+      }
+    } catch (err) {
+      const msg = String(err);
+      setActionError(msg);
+      toast.error(msg);
+    }
   };
 
   return (
@@ -141,174 +183,305 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
         </Alert>
       ) : null}
 
+      {/* V0: Kitchen Loss guardrails */}
+      {v0Kitchen.length > 0 ? (
+        <section
+          aria-label="Cảnh báo phiếu hủy bếp"
+          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-surplus-fg)]"
+        >
+          <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <AlertTriangle
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="size-3.5 text-[var(--diff-surplus-fg)]"
+                />
+                Cảnh báo phiếu hủy bếp
+                <Badge variant="warning" className="font-mono tabular-nums">
+                  {v0Kitchen.length}
+                </Badge>
+              </h2>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Kiểm tra lại file xuất kho tổng hợp, số lượng hủy bếp và lý do trên từng phiếu.
+              </p>
+            </div>
+          </div>
+          <div className="divide-y divide-border">
+            {v0Kitchen.map((w) => {
+              const badgeLabel =
+                w.kind === "MISSING_EXPORT_REPORT_FOR_KITCHEN_LOSS"
+                  ? "Thiếu file xuất kho"
+                  : w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT"
+                    ? "Hủy bếp vượt tổng xuất"
+                    : "Không phải hủy bếp";
+              const isError = w.severity === "ERROR";
+              return (
+                <div
+                  key={w.id}
+                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40 transition-colors"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge
+                        variant={isError ? "destructive" : "warning"}
+                        className="text-[10px]"
+                      >
+                        {badgeLabel}
+                      </Badge>
+                      <span
+                        translate="no"
+                        className="font-mono text-xs font-semibold"
+                      >
+                        {w.itemId}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {w.itemName}
+                      </span>
+                    </div>
+                    <p
+                      className={
+                        isError
+                          ? "text-xs text-[var(--diff-missing-fg)]"
+                          : "text-xs text-[var(--diff-surplus-fg)]"
+                      }
+                    >
+                      {w.message}
+                    </p>
+                  </div>
+                  {w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT" ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      onClick={() => onJumpToRow(w.itemId)}
+                    >
+                      <Search strokeWidth={1.75} aria-hidden="true" />
+                      Nhảy tới dòng
+                    </Button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       {/* V1 */}
       {v1.length > 0 ? (
-        <Card className="py-4 gap-3 border-red-200 dark:border-red-900/60">
-          <CardHeader className="px-4 pb-0">
-            <CardTitle className="text-sm flex items-center gap-2 text-red-700 dark:text-red-300">
-              <AlertTriangle className="size-4 shrink-0" />
-              V1 · Bất thường số lượng / BOM / Trùng kiểm kê ({v1.length})
-            </CardTitle>
-            <CardDescription>
-              Kiểm tra số thập phân, định lượng BOM nhân sai hoặc dòng trùng
-              trong file kiểm kê.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="px-4 space-y-2">
-            {v1.map((w) => (
+        <section
+          aria-label="Cảnh báo V1"
+          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-missing-fg)]"
+        >
+          <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <AlertTriangle
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="size-3.5 text-[var(--diff-missing-fg)]"
+                />
+                Số lượng bất thường &amp; Trùng kiểm kê
+                <Badge variant="destructive" className="font-mono tabular-nums">
+                  {v1.length}
+                </Badge>
+              </h2>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Kiểm tra số lẻ, lỗi nhập sai định lượng hoặc dòng bị lặp trong
+                file kiểm kê.
+              </p>
+            </div>
+          </div>
+          <div className="divide-y divide-border">
+            {v1.map((w) => {
+              const row = result.rows.find((r) => r.itemId === w.itemId);
+              const isOverridden = Boolean(row && row.overriddenFields.length > 0);
+              return (
               <div
                 key={w.id}
-                className="rounded-xl border border-red-200/80 dark:border-red-900/50 bg-red-50/55 dark:bg-red-950/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40 transition-colors"
               >
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Badge variant="destructive" className="text-[10px] h-5">
+                    <Badge variant="destructive" className="text-[10px]">
                       {w.kind === "BOM_ANOMALY"
-                        ? "BOM bất thường"
+                        ? "Sai định lượng"
                         : w.kind === "DUPLICATE_INVENTORY_ROW"
                           ? "Trùng kiểm kê"
-                          : "Số thập phân"}
+                          : "Số lẻ"}
                     </Badge>
-                    <span className="font-mono text-xs font-semibold">
+                    <span
+                      translate="no"
+                      className="font-mono text-xs font-semibold"
+                    >
                       {w.itemId}
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {w.itemName}
                     </span>
-                    <Badge variant="outline" className="text-[10px] h-5">
+                    <Badge variant="outline" className="text-[10px]">
                       {sourceShortLabel(w.source)}
                     </Badge>
+                    {isOverridden ? (
+                      <Badge variant="secondary" className="text-[10px]">
+                        Đã sửa tay
+                      </Badge>
+                    ) : null}
                   </div>
-                  <p className="text-xs text-red-900 dark:text-red-200">
+                  <p className="text-xs text-[var(--diff-missing-fg)]">
                     {w.message}
                   </p>
                 </div>
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 text-xs shrink-0 bg-card"
+                  className="shrink-0"
                   onClick={() => onJumpToRow(w.itemId)}
                 >
-                  <Search className="size-3.5" />
+                  <Search strokeWidth={1.75} aria-hidden="true" />
                   Nhảy tới dòng
                 </Button>
               </div>
-            ))}
-          </CardContent>
-        </Card>
+              );
+            })}
+          </div>
+        </section>
       ) : null}
 
       {/* V2 */}
       {v2.length > 0 ? (
-        <Card className="py-4 gap-3 border-amber-300/80 dark:border-amber-800/60">
-          <CardHeader className="px-4 pb-0">
-            <CardTitle className="text-sm flex items-center gap-2 text-amber-800 dark:text-amber-300">
-              <AlertTriangle className="size-4 shrink-0" />
-              V2 · Lệch tên so với mã hàng Master ({v2.length})
-            </CardTitle>
-            <CardDescription>
-              Cảnh báo khi cùng mã hàng nhưng tên trong file báo cáo khác xa tên
-              chuẩn trên Master (ví dụ tráo mã VN102416 ↔ VN102417).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="px-4 space-y-2">
+        <section
+          aria-label="Cảnh báo V2"
+          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-surplus-fg)]"
+        >
+          <div className="px-4 py-2.5 border-b border-border">
+            <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <AlertTriangle
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="size-3.5 text-[var(--diff-surplus-fg)]"
+              />
+              Tên không khớp mã sản phẩm
+              <Badge variant="warning" className="font-mono tabular-nums">
+                {v2.length}
+              </Badge>
+            </h2>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Cùng mã hàng nhưng tên trong báo cáo khác với danh mục (có thể do
+              chọn nhầm mã).
+            </p>
+          </div>
+          <div className="divide-y divide-border">
             {v2.map((w) => (
-              <div
-                key={w.id}
-                className="rounded-xl border border-amber-200/80 dark:border-amber-800/50 bg-amber-50/45 dark:bg-amber-950/20 px-3.5 py-3 space-y-2"
-              >
+              <div key={w.id} className="px-4 py-3 space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-bold">
+                    <span
+                      translate="no"
+                      className="font-mono text-xs font-semibold"
+                    >
                       {w.itemId}
                     </span>
-                    <Badge variant="outline" className="text-[10px] h-5">
+                    <Badge variant="outline" className="text-[10px]">
                       {sourceShortLabel(w.source)}
                     </Badge>
                     {w.similarity != null ? (
-                      <Badge variant="secondary" className="text-[10px] h-5">
-                        Độ giống: {Math.round(w.similarity * 100)}%
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] font-mono tabular-nums"
+                      >
+                        Giống {Math.round(w.similarity * 100)}%
                       </Badge>
                     ) : null}
                   </div>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 text-xs bg-card"
                     onClick={() => onJumpToRow(w.itemId)}
                   >
-                    <Search className="size-3.5" />
+                    <Search strokeWidth={1.75} aria-hidden="true" />
                     Xem dòng
                   </Button>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-lg bg-card border border-border px-3 py-2">
+                  <div className="rounded-md bg-background border border-border px-3 py-2">
                     <div className="text-[10px] text-muted-foreground font-medium">
-                      Tên chuẩn trong Master
+                      Tên trong danh mục
                     </div>
                     <div className="font-medium mt-0.5">
                       {w.masterName ?? "—"}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-card border border-amber-300 dark:border-amber-700/70 px-3 py-2">
-                    <div className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">
+                  <div className="rounded-md bg-[var(--diff-surplus-bg)]/50 border border-[var(--diff-surplus-border)] px-3 py-2">
+                    <div className="text-[10px] text-[var(--diff-surplus-fg)] font-medium">
                       Tên trong file {sourceShortLabel(w.source)}
                     </div>
-                    <div className="font-medium text-amber-950 dark:text-amber-100 mt-0.5">
+                    <div className="font-medium text-foreground mt-0.5">
                       {w.fileNameValue ?? w.itemName}
                     </div>
                   </div>
                 </div>
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       ) : null}
 
       {/* V3 Branch A */}
       {v3Alias.length > 0 ? (
-        <Card className="py-4 gap-3 border-sky-200 dark:border-sky-800/60">
-          <CardHeader className="px-4 pb-0">
-            <CardTitle className="text-sm flex items-center gap-2 text-sky-800 dark:text-sky-300">
-              <Sparkles className="size-4 shrink-0" />
-              V3 (Nhánh A) · Gợi ý mã POS khác mã kho / CK ({v3Alias.length})
-            </CardTitle>
-            <CardDescription>
-              Tên tương đồng cao với một mã đang có trong Master. Gắn Alias để
-              tự động cộng dồn sản lượng.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="px-4 space-y-2">
+        <section
+          aria-label="Cảnh báo V3 Nhánh A"
+          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-foreground"
+        >
+          <div className="px-4 py-2.5 border-b border-border">
+            <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <Sparkles strokeWidth={1.75} aria-hidden="true" className="size-3.5" />
+              Gợi ý gộp mã trùng
+              <Badge variant="outline" className="font-mono tabular-nums">
+                {v3Alias.length}
+              </Badge>
+            </h2>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Tên gần giống một sản phẩm đang có trong danh mục. Gộp lại để tự
+              cộng chung số lượng.
+            </p>
+          </div>
+          <div className="divide-y divide-border">
             {v3Alias.map((w) => (
               <div
                 key={w.id}
-                className="rounded-xl border border-sky-200/80 dark:border-sky-800/50 bg-sky-50/45 dark:bg-sky-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
               >
-                <div className="space-y-1 min-w-0">
+                <div className="space-y-0.5 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap text-xs">
-                    <span className="font-mono font-bold">{w.itemId}</span>
+                    <span translate="no" className="font-mono font-semibold">
+                      {w.itemId}
+                    </span>
                     <span className="text-muted-foreground">{w.itemName}</span>
-                    <ArrowRight className="size-3.5 text-sky-600 dark:text-sky-400" />
-                    <span className="font-mono font-bold text-sky-700 dark:text-sky-300">
+                    <ArrowRight
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="size-3.5 text-muted-foreground"
+                    />
+                    <span translate="no" className="font-mono font-semibold">
                       {w.suggestedMasterCode}
                     </span>
-                    <span className="font-medium text-sky-900 dark:text-sky-100">
+                    <span className="font-medium text-foreground">
                       {w.suggestedMasterName}
                     </span>
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Nguồn: {sourceShortLabel(w.source)}
-                    {w.quantity != null ? ` · SL: ${formatQty(w.quantity)}` : ""}
+                  <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
+                    {sourceShortLabel(w.source)}
+                    {w.quantity != null ? ` · SL ${formatQty(w.quantity)}` : ""}
                     {w.similarity != null
-                      ? ` · Độ giống: ${Math.round(w.similarity * 100)}%`
+                      ? ` · Giống ${Math.round(w.similarity * 100)}%`
                       : ""}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <Button
                     size="sm"
                     disabled={isLoading || !w.suggestedMasterCode}
-                    className="h-7 text-xs bg-sky-700 hover:bg-sky-800 text-white"
                     onClick={() => {
                       if (w.suggestedMasterCode) {
                         void handleLinkAlias(
@@ -319,97 +492,107 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                       }
                     }}
                   >
-                    <GitMerge className="size-3.5" />
-                    Gắn Alias &amp; Tính lại
+                    <GitMerge strokeWidth={1.75} aria-hidden="true" />
+                    Gộp mã &amp; Tính lại
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 text-xs bg-card"
                     disabled={isLoading}
                     onClick={() => void handleExcludeSku(w.itemId)}
                   >
-                    <Ban className="size-3.5" />
-                    Loại trừ
+                    <Ban strokeWidth={1.75} aria-hidden="true" />
+                    Bỏ qua mã này
                   </Button>
                 </div>
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       ) : null}
 
       {/* V3 Branch B */}
       {v3New.length > 0 ? (
-        <Card className="py-4 gap-3">
-          <CardHeader className="px-4 pb-0">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <PlusCircle className="size-4 text-primary" />
-              V3 (Nhánh B) · Mã bánh mới chưa có trong Master ({v3New.length})
-            </CardTitle>
-            <CardDescription>
-              Bao gồm cả mã chỉ xuất hiện trong file Kiểm kê (như Mini Roll).
-              Thêm vào Master, gắn Alias thủ công hoặc loại trừ lâu dài.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="px-4 space-y-2">
+        <section
+          aria-label="Cảnh báo V3 Nhánh B"
+          className="rounded-lg border border-border bg-card overflow-hidden"
+        >
+          <div className="px-4 py-2.5 border-b border-border">
+            <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <PlusCircle
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="size-3.5"
+              />
+              Sản phẩm mới chưa có trong danh mục
+              <Badge variant="outline" className="font-mono tabular-nums">
+                {v3New.length}
+              </Badge>
+            </h2>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Bao gồm cả bánh chỉ xuất hiện lúc kiểm kê. Chọn thêm vào danh mục,
+              gộp vào mã khác hoặc bỏ qua.
+            </p>
+          </div>
+          <div className="divide-y divide-border">
             {v3New.map((w) => (
               <div
                 key={w.id}
-                className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs font-bold">
+                    <span
+                      translate="no"
+                      className="font-mono text-xs font-semibold"
+                    >
                       {w.itemId}
                     </span>
                     <span className="text-xs font-medium">{w.itemName}</span>
-                    <Badge variant="outline" className="text-[10px] h-5">
+                    <Badge variant="outline" className="text-[10px]">
                       {sourceShortLabel(w.source)}
                     </Badge>
                   </div>
-                  <div className="text-[11px] text-muted-foreground tabular-nums">
-                    SL: {w.quantity != null ? formatQty(w.quantity) : "—"} · ĐVT:{" "}
-                    {w.unitId ?? "CAI"}
+                  <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
+                    SL: {w.quantity != null ? formatQty(w.quantity) : "—"} ·
+                    ĐVT: {w.unitId ?? "CAI"}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                   <Button
                     size="sm"
                     disabled={isLoading}
-                    className="h-7 text-xs"
                     onClick={() => void handleAddToMaster(w)}
                   >
-                    <PlusCircle className="size-3.5" />
-                    Thêm vào Master
+                    <PlusCircle strokeWidth={1.75} aria-hidden="true" />
+                    Thêm vào danh mục
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 text-xs bg-card"
                     onClick={() => {
                       setAliasModalWarning(w);
                       setSelectedTargetCode("");
                     }}
                   >
-                    <GitMerge className="size-3.5" />
-                    Gắn Alias thủ công
+                    <GitMerge strokeWidth={1.75} aria-hidden="true" />
+                    Gộp vào mã khác
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-7 text-xs text-muted-foreground hover:text-destructive"
+                    className="hover:text-destructive"
                     disabled={isLoading}
                     onClick={() => void handleExcludeSku(w.itemId)}
                   >
-                    <Ban className="size-3.5" />
-                    Loại trừ
+                    <Ban strokeWidth={1.75} aria-hidden="true" />
+                    Bỏ qua mã này
                   </Button>
                 </div>
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       ) : null}
 
       {/* Manual Alias Dialog */}
@@ -419,24 +602,31 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Gắn mã Alias thủ công</DialogTitle>
+            <DialogTitle>Gộp vào sản phẩm đang có</DialogTitle>
             <DialogDescription>
-              Ánh xạ mã{" "}
-              <strong className="font-mono">{aliasModalWarning?.itemId}</strong>{" "}
-              ({aliasModalWarning?.itemName}) cộng dồn vào một mã Master hiện
-              có.
+              Cộng dồn số lượng của{" "}
+              <strong translate="no" className="font-mono text-foreground">
+                {aliasModalWarning?.itemId}
+              </strong>{" "}
+              ({aliasModalWarning?.itemName}) vào một sản phẩm trong danh mục.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            <label className="text-xs font-medium text-muted-foreground">
-              Chọn mã đích trong Master List
+          <div className="space-y-1.5 py-1">
+            <label
+              htmlFor="manual-alias-target"
+              className="text-xs font-medium text-muted-foreground"
+            >
+              Sản phẩm chính
             </label>
             <Select
               value={selectedTargetCode}
               onValueChange={setSelectedTargetCode}
             >
-              <SelectTrigger className="w-full bg-background">
-                <SelectValue placeholder="Chọn sản phẩm đích..." />
+              <SelectTrigger
+                id="manual-alias-target"
+                className="w-full bg-background"
+              >
+                <SelectValue placeholder="Chọn sản phẩm đích…" />
               </SelectTrigger>
               <SelectContent className="max-h-64">
                 {result.rows.map((r) => (
@@ -464,7 +654,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                 }
               }}
             >
-              Lưu Alias &amp; Tính lại
+              Gộp mã &amp; Tính lại
             </Button>
           </DialogFooter>
         </DialogContent>

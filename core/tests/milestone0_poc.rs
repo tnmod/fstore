@@ -484,6 +484,10 @@ fn poc_umya_roundtrip_on_pristine_and_annotated_done_workbooks() {
     // 1. Test on the current example/output/_DONE (which has trailing col GB + BẢNG MÀU sheet)
     let annotated_in = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../example/output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx");
+    if !annotated_in.exists() {
+        eprintln!("[CI skip] missing local fixture: {}", annotated_in.display());
+        return;
+    }
     let annotated_out =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/milestone0_poc_annotated_out.xlsx");
     run_roundtrip_poc(&annotated_in, &annotated_out, true);

@@ -1,16 +1,10 @@
 import { useMemo, useState } from "react";
 import { FileSpreadsheet, Loader2, Plus, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
@@ -39,7 +33,6 @@ export function MasterListTab() {
   const [unitId, setUnitId] = useState("CAI");
   const [productGroup, setProductGroup] = useState("BREAD");
   const [syncing, setSyncing] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -53,13 +46,14 @@ export function MasterListTab() {
     );
   }, [masterItems, query]);
 
-  const handleAdd = async () => {
+  const handleAdd = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!itemId.trim() || !itemName.trim()) return;
     setError(null);
-    setStatusMsg(null);
+    const code = itemId.trim().toUpperCase();
     try {
       await upsertMasterItem({
-        itemId: itemId.trim().toUpperCase(),
+        itemId: code,
         itemName: itemName.trim(),
         unitId: unitId.trim().toUpperCase() || "CAI",
         productGroup: productGroup.trim().toUpperCase() || "OTHER",
@@ -68,9 +62,20 @@ export function MasterListTab() {
       });
       setItemId("");
       setItemName("");
-      setStatusMsg("Đã lưu sản phẩm vào Master List.");
+      toast.success(`Đã thêm ${code} vào danh mục`);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const msg = extractErrorMessage(err);
+      setError(msg);
+      toast.error(msg);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteMasterItem(id);
+      toast.success(`Đã xóa ${id}`);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
     }
   };
 
@@ -79,40 +84,40 @@ export function MasterListTab() {
     if (!paths[0]) return;
     setSyncing(true);
     setError(null);
-    setStatusMsg(null);
     try {
       const count = await syncMasterFromWorkbook(paths[0], null);
-      setStatusMsg(`Đã đồng bộ ${count} sản phẩm từ file Excel tổng tháng.`);
+      toast.success(`Đã đồng bộ ${count} sản phẩm từ file tổng tháng`);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const msg = extractErrorMessage(err);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSyncing(false);
     }
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      {statusMsg ? (
-        <Alert variant="success">
-          <AlertDescription>{statusMsg}</AlertDescription>
-        </Alert>
-      ) : null}
 
-      <Card className="py-4 gap-3">
-        <CardHeader className="px-4 pb-0 flex flex-row flex-wrap items-start justify-between gap-2">
+      <section className="rounded-lg border border-border bg-card overflow-hidden">
+        <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle className="text-sm">
-              Danh mục sản phẩm chuẩn (Master List · {masterItems.length} mã)
-            </CardTitle>
-            <CardDescription>
-              Dùng làm gốc cho Left Join trước khi áp dụng mọi quy tắc loại trừ.
-              Tự động đồng bộ khi chốt Chế độ A.
-            </CardDescription>
+            <h2 className="text-xs font-semibold text-foreground">
+              Danh mục sản phẩm (
+              <span className="font-mono tabular-nums">
+                {masterItems.length}
+              </span>{" "}
+              món)
+            </h2>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Chỉ các sản phẩm trong danh sách này mới được đưa vào bảng đối
+              chiếu. Tự cập nhật khi lưu file tổng tháng.
+            </p>
           </div>
           <Button
             size="sm"
@@ -121,131 +126,161 @@ export function MasterListTab() {
             onClick={() => void handleSyncFromExcel()}
           >
             {syncing ? (
-              <Loader2 className="animate-spin" />
+              <Loader2
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="animate-spin"
+              />
             ) : (
-              <FileSpreadsheet className="size-3.5 text-brand-gold" />
+              <FileSpreadsheet strokeWidth={1.75} aria-hidden="true" />
             )}
-            Đồng bộ từ Excel tổng tháng
+            Lấy từ file tháng
           </Button>
-        </CardHeader>
+        </div>
 
-        <CardContent className="px-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 p-3 rounded-xl border border-border bg-muted/35">
-            <Input
-              className="lg:col-span-2 h-8 text-xs bg-background font-mono uppercase"
-              placeholder="Mã: VN102476"
-              value={itemId}
-              onChange={(e) => setItemId(e.target.value)}
-            />
-            <Input
-              className="lg:col-span-4 h-8 text-xs bg-background"
-              placeholder="Tên sản phẩm chuẩn..."
-              value={itemName}
-              onChange={(e) => setItemName(e.target.value)}
-            />
-            <Input
-              className="lg:col-span-2 h-8 text-xs bg-background uppercase"
-              placeholder="ĐVT (CAI)"
-              value={unitId}
-              onChange={(e) => setUnitId(e.target.value)}
-            />
-            <Input
-              className="lg:col-span-2 h-8 text-xs bg-background uppercase"
-              placeholder="Nhóm hàng"
-              value={productGroup}
-              onChange={(e) => setProductGroup(e.target.value)}
-            />
-            <Button
-              size="sm"
-              className="sm:col-span-2 lg:col-span-2 h-8 text-xs whitespace-nowrap"
-              disabled={!itemId.trim() || !itemName.trim()}
-              onClick={() => void handleAdd()}
-            >
-              <Plus className="size-3.5" />
-              Lưu mã
-            </Button>
-          </div>
+        <form
+          onSubmit={(e) => void handleAdd(e)}
+          className="px-4 py-3 border-b border-border bg-sidebar grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2"
+        >
+          <Input
+            className="lg:col-span-2 bg-card font-mono uppercase"
+            placeholder="Mã: VN102476"
+            aria-label="Mã sản phẩm mới"
+            autoComplete="off"
+            spellCheck={false}
+            value={itemId}
+            onChange={(e) => setItemId(e.target.value)}
+          />
+          <Input
+            className="lg:col-span-4 bg-card"
+            placeholder="Tên sản phẩm chuẩn…"
+            aria-label="Tên sản phẩm chuẩn"
+            autoComplete="off"
+            value={itemName}
+            onChange={(e) => setItemName(e.target.value)}
+          />
+          <Input
+            className="lg:col-span-2 bg-card uppercase"
+            placeholder="ĐVT (CAI)"
+            aria-label="Đơn vị tính"
+            autoComplete="off"
+            spellCheck={false}
+            value={unitId}
+            onChange={(e) => setUnitId(e.target.value)}
+          />
+          <Input
+            className="lg:col-span-2 bg-card uppercase"
+            placeholder="Nhóm hàng"
+            aria-label="Nhóm hàng"
+            autoComplete="off"
+            spellCheck={false}
+            value={productGroup}
+            onChange={(e) => setProductGroup(e.target.value)}
+          />
+          <Button
+            type="submit"
+            size="default"
+            className="sm:col-span-2 lg:col-span-2 whitespace-nowrap"
+            disabled={!itemId.trim() || !itemName.trim()}
+          >
+            <Plus strokeWidth={1.75} aria-hidden="true" />
+            Lưu mã
+          </Button>
+        </form>
 
-          <div className="relative w-72">
-            <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+        <div className="px-4 py-2 border-b border-border flex items-center justify-between gap-2">
+          <div className="relative w-64">
+            <Search
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            />
             <Input
-              className="h-8 pl-8 text-xs bg-background"
-              placeholder="Tìm mã, tên hoặc nhóm..."
+              className="h-7 pl-8 text-xs bg-background"
+              placeholder="Tìm mã, tên hoặc nhóm…"
+              aria-label="Tìm sản phẩm"
+              autoComplete="off"
+              spellCheck={false}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+            {filtered.length} / {masterItems.length}
+          </span>
+        </div>
 
-          <div className="rounded-xl border border-border/80 overflow-hidden">
-            <Table
-              ariaLabel="Danh mục Master List"
-              containerClassName="max-h-[50vh]"
-            >
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-20 text-center">Hoạt động</TableHead>
-                  <TableHead className="w-28">Mã hàng</TableHead>
-                  <TableHead className="min-w-52">Tên chuẩn</TableHead>
-                  <TableHead className="w-16 text-center">ĐVT</TableHead>
-                  <TableHead className="w-36">Nhóm</TableHead>
-                  <TableHead className="w-16 text-right">Xóa</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={6}
-                      className="text-center py-8 text-xs text-muted-foreground"
+        <Table
+          ariaLabel="Danh mục sản phẩm"
+          containerClassName="max-h-[calc(100vh-310px)]"
+        >
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-16 text-center">Dùng</TableHead>
+              <TableHead className="w-28">Mã hàng</TableHead>
+              <TableHead className="min-w-52">Tên sản phẩm</TableHead>
+              <TableHead className="w-16 text-center">Đơn vị</TableHead>
+              <TableHead className="w-36">Nhóm</TableHead>
+              <TableHead className="w-14 text-right">Xóa</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filtered.length === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={6}
+                  className="text-center py-10 text-xs text-muted-foreground"
+                >
+                  Chưa có sản phẩm nào khớp bộ lọc.
+                </TableCell>
+              </TableRow>
+            ) : (
+              filtered.map((m) => (
+                <TableRow key={m.itemId}>
+                  <TableCell className="text-center">
+                    <Checkbox
+                      checked={m.isActive}
+                      aria-label={`Kích hoạt ${m.itemId}`}
+                      onCheckedChange={(v) =>
+                        void upsertMasterItem({
+                          ...m,
+                          isActive: Boolean(v),
+                        })
+                      }
+                    />
+                  </TableCell>
+                  <TableCell
+                    translate="no"
+                    className="font-mono text-xs font-medium"
+                  >
+                    {m.itemId}
+                  </TableCell>
+                  <TableCell className="text-xs">{m.itemName}</TableCell>
+                  <TableCell className="text-center text-[11px] text-muted-foreground">
+                    {m.unitId}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="text-[10px]">
+                      {m.productGroup}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 hover:text-destructive"
+                      aria-label={`Xóa ${m.itemId}`}
+                      onClick={() => void handleDelete(m.itemId)}
                     >
-                      Chưa có sản phẩm nào trong Master List SQLite.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filtered.map((m) => (
-                    <TableRow key={m.itemId}>
-                      <TableCell className="text-center">
-                        <Checkbox
-                          checked={m.isActive}
-                          onCheckedChange={(v) =>
-                            void upsertMasterItem({
-                              ...m,
-                              isActive: Boolean(v),
-                            })
-                          }
-                        />
-                      </TableCell>
-                      <TableCell className="font-mono text-xs font-semibold">
-                        {m.itemId}
-                      </TableCell>
-                      <TableCell className="text-xs">{m.itemName}</TableCell>
-                      <TableCell className="text-center text-xs text-muted-foreground">
-                        {m.unitId}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="text-[10px]">
-                          {m.productGroup}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 text-muted-foreground hover:text-destructive"
-                          aria-label={`Xóa ${m.itemId}`}
-                          onClick={() => void deleteMasterItem(m.itemId)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+                      <Trash2 strokeWidth={1.75} aria-hidden="true" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </section>
     </div>
   );
 }

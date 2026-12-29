@@ -10,8 +10,8 @@ use crate::engine::{
 };
 use crate::excel::{
     export_mode_a_append, export_mode_b_clean, preview_master_workbook, read_kiemke_file,
-    read_master_sheet, read_nhap_file, read_sales_file, read_xuat_file, ModeAExportRequest,
-    ModeBExportRequest, XuatFileData,
+    read_kitchen_loss_file, read_master_sheet, read_nhap_file, read_sales_file, read_xuat_file,
+    ModeAExportRequest, ModeBExportRequest, XuatFileData,
 };
 use crate::models::{
     DraftPayload, ExportMode, ExportResult, FinalizeExportRequest, ReconciliationRequest,
@@ -171,6 +171,12 @@ pub fn run_reconciliation_service(
         xuat.bom_product_rows.extend(data.bom_product_rows);
     }
 
+    let mut kitchen_loss_vouchers = Vec::new();
+    for p in &req.kitchen_loss_paths {
+        let voucher = read_kitchen_loss_file(Path::new(p), None).map_err(|e| e.to_string())?;
+        kitchen_loss_vouchers.push(voucher);
+    }
+
     let kiemke = match req.kiemke_path.as_deref() {
         Some(p) if !p.trim().is_empty() => {
             read_kiemke_file(Path::new(p), None).map_err(|e| e.to_string())?
@@ -178,11 +184,14 @@ pub fn run_reconciliation_service(
         _ => Vec::new(),
     };
 
+    let has_xuat_files = !req.xuat_paths.is_empty();
     let inputs = ReconcileInputs {
         master_rows,
         nhap,
         sales,
         xuat,
+        kitchen_loss_vouchers,
+        has_xuat_files,
         kiemke,
         aliases,
         exclusions,
@@ -227,6 +236,15 @@ pub fn run_reconciliation_service(
     })
 }
 
+fn extract_sheet_month(sheet_name: &str) -> Option<u32> {
+    let up = sheet_name.trim().to_uppercase();
+    if up.starts_with("THÁNG") || up.starts_with("THANG") {
+        let digits: String = up.chars().filter(|c| c.is_ascii_digit()).collect();
+        return digits.parse::<u32>().ok().filter(|m| (1..=12).contains(m));
+    }
+    None
+}
+
 pub fn finalize_and_export_service(
     db: &Database,
     req: FinalizeExportRequest,
@@ -239,28 +257,41 @@ pub fn finalize_and_export_service(
                 .as_deref()
                 .or(req.source_workbook_path.as_deref())
                 .ok_or_else(|| "Thiếu đường dẫn file Excel gốc để xuất Chế độ A.".to_string())?;
-            let sheet = opts
+            let rec_month = NaiveDate::parse_from_str(&req.reconcile_date, "%Y-%m-%d")
+                .map(|d| d.month())
+                .ok();
+            let candidate = opts
                 .source_sheet_name
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| req.source_sheet_name.as_deref().filter(|s| !s.trim().is_empty()))
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| {
-                    let month = NaiveDate::parse_from_str(&req.reconcile_date, "%Y-%m-%d")
-                        .map(|d| d.month())
-                        .unwrap_or(1);
-                    let target_vn = format!("THÁNG {month}");
-                    let target_ascii = format!("THANG {month}");
-                    if let Ok(preview) = preview_master_workbook(Path::new(src), None) {
-                        if let Some(found) = preview.sheets.iter().find(|s| {
-                            let up = s.trim().to_uppercase();
-                            up == target_vn || up == target_ascii
-                        }) {
-                            return found.clone();
-                        }
+                .map(|s| s.to_string());
+
+            // Guard against cross-month carryover (e.g., Jan 1 reading prev stock from THÁNG 12):
+            // never append a new month's day block into the previous month's sheet.
+            let resolve_month_sheet = |month: u32| -> String {
+                let target_vn = format!("THÁNG {month}");
+                let target_ascii = format!("THANG {month}");
+                if let Ok(preview) = preview_master_workbook(Path::new(src), None) {
+                    if let Some(found) = preview.sheets.iter().find(|s| {
+                        let up = s.trim().to_uppercase();
+                        up == target_vn || up == target_ascii
+                    }) {
+                        return found.clone();
                     }
-                    target_vn
-                });
+                }
+                target_vn
+            };
+
+            let sheet = match (candidate, rec_month) {
+                (Some(s), Some(m)) => match extract_sheet_month(&s) {
+                    Some(sm) if sm != m => resolve_month_sheet(m),
+                    _ => s,
+                },
+                (Some(s), None) => s,
+                (None, Some(m)) => resolve_month_sheet(m),
+                (None, None) => resolve_month_sheet(1),
+            };
 
             export_mode_a_append(&ModeAExportRequest {
                 source_path: PathBuf::from(src),
@@ -359,6 +390,9 @@ mod tests {
             ban_final: 3.0,
             xuat_huy_raw: 0.0,
             xuat_huy_final: 0.0,
+            xuat_huy_total_raw: 0.0,
+            xuat_huy_kitchen_raw: 0.0,
+            kitchen_loss_breakdown: Vec::new(),
             closing_raw: 2.0 - diff,
             closing_final: 2.0 - diff,
             diff,
@@ -481,6 +515,48 @@ mod tests {
         let masters = db.list_master_items(true).unwrap();
         assert!(masters.iter().any(|m| m.item_id == "VN102477"));
         assert!(!masters.iter().any(|m| m.item_id == "VN100001"));
+        std::fs::remove_file(out).ok();
+    }
+
+    #[test]
+    fn test_mode_a_cross_month_refuses_writing_jan1_into_dec_sheet() {
+        let db = Database::open_in_memory().unwrap();
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../example/output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx");
+        if !src.exists() {
+            eprintln!("[CI skip] missing local fixture: {}", src.display());
+            return;
+        }
+        let out = std::env::temp_dir().join("fstore_test_cross_month.xlsx");
+
+        let res = finalize_and_export_service(
+            &db,
+            FinalizeExportRequest {
+                reconcile_date: "2027-01-01".to_string(),
+                store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+                source_mode: SourceMode::Excel,
+                source_workbook_path: Some(src.to_string_lossy().to_string()),
+                source_sheet_name: Some("THÁNG 12".to_string()),
+                rows: vec![dummy_row("VN100036", "MEAT FLOSS BREAD", 0.0)],
+                discrepancy_logs: Vec::new(),
+                export_options: ExportOptions {
+                    mode: ExportMode::ModeAAppend,
+                    output_path: out.to_string_lossy().to_string(),
+                    source_workbook_path: Some(src.to_string_lossy().to_string()),
+                    source_sheet_name: Some("THÁNG 12".to_string()),
+                    existing_date_policy: ExistingDatePolicy::AppendNew,
+                    write_note_lech: false,
+                    allow_overwrite_source: false,
+                    prev_date_label: Some("2026-12-31".to_string()),
+                },
+            },
+        );
+        assert!(res.is_err());
+        let msg = res.unwrap_err();
+        assert!(
+            msg.contains("THÁNG 1"),
+            "Expected missing THÁNG 1 error instead of writing into THÁNG 12, got: {msg}"
+        );
         std::fs::remove_file(out).ok();
     }
 }

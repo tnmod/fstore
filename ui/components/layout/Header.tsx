@@ -1,167 +1,292 @@
+import { useState } from "react";
 import {
-  CheckCircle2,
+  Check,
+  ChevronRight,
   Loader2,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
-  Sun,
 } from "lucide-react";
+import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { formatDateTimeVn, formatDateVn } from "@/lib/format";
+import { VnDateInput } from "@/components/ui/vn-date-input";
+import { formatDateTimeVn } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useNavigationStore } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
-import { useThemeStore } from "@/store/useThemeStore";
 
 const ROUTE_TITLES = {
-  reconcile: {
-    title: "Đối chiếu chênh lệch hàng bán",
-    subtitle: "Tồn trước + Tổng hợp nhập − Bán POS − Xuất hủy − Tồn cuối ngày",
-  },
-  config: {
-    title: "Danh mục & Quy tắc SKU",
-    subtitle:
-      "Master List, ánh xạ mã tương đương (Alias) và quy tắc lọc tự động",
-  },
-  history: {
-    title: "Lịch sử đối chiếu",
-    subtitle:
-      "Xem lại các phiên đã chốt, xuất lại báo cáo hoặc mở lại để chỉnh sửa",
-  },
+  reconcile: "Đối chiếu hàng bán",
+  config: "Danh mục",
+  history: "Lịch sử",
 } as const;
+
+const STEPS = [
+  { id: 1 as const, label: "Chọn file" },
+  { id: 2 as const, label: "Đối chiếu" },
+  { id: 3 as const, label: "Xuất dữ liệu" },
+];
 
 export function Header() {
   const { activeRoute, sidebarCollapsed, toggleSidebar } = useNavigationStore();
+  const storeName = useReconcileStore((s) => s.storeName);
   const reconcileDate = useReconcileStore((s) => s.reconcileDate);
-  const sourceMode = useReconcileStore((s) => s.sourceMode);
+  const setReconcileDate = useReconcileStore((s) => s.setReconcileDate);
+  const step = useReconcileStore((s) => s.step);
+  const setStep = useReconcileStore((s) => s.setStep);
   const isSavingDraft = useReconcileStore((s) => s.isSavingDraft);
   const draftSavedAt = useReconcileStore((s) => s.draftSavedAt);
   const result = useReconcileStore((s) => s.result);
   const resetSession = useReconcileStore((s) => s.resetSession);
-  const { resolvedTheme, toggleTheme } = useThemeStore();
 
-  const meta = ROUTE_TITLES[activeRoute];
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+  const handleConfirmReset = () => {
+    resetSession();
+    setConfirmResetOpen(false);
+    toast.info("Đã bắt đầu lượt đối chiếu mới");
+  };
 
   return (
-    <header className="h-14 shrink-0 border-b border-border/80 bg-card/85 backdrop-blur-sm px-4 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-3 min-w-0">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
-              onClick={toggleSidebar}
-              aria-label={
-                sidebarCollapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"
-              }
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="size-4" />
-              ) : (
-                <PanelLeftClose className="size-4" />
-              )}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {sidebarCollapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
-          </TooltipContent>
-        </Tooltip>
-
-        <div className="min-w-0">
-          <h1 className="text-[15px] font-semibold tracking-tight leading-tight truncate">
-            {meta.title}
-          </h1>
-          <p className="text-[11px] text-muted-foreground truncate hidden sm:block leading-tight mt-0.5">
-            {meta.subtitle}
-          </p>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2 shrink-0">
-        {activeRoute === "reconcile" ? (
-          <>
-            <Badge
-              variant="outline"
-              className="tabular-nums font-medium h-7 px-2.5 hidden md:inline-flex"
-            >
-              {formatDateVn(reconcileDate)}
-            </Badge>
-            <Badge
-              variant="secondary"
-              className="h-7 px-2.5 font-medium hidden lg:inline-flex"
-            >
-              {sourceMode === "excel" ? "Excel tháng" : "SQLite"}
-            </Badge>
-
-            {isSavingDraft ? (
-              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Loader2 className="size-3 animate-spin" />
-                Đang lưu...
-              </span>
-            ) : draftSavedAt ? (
-              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="size-3" />
-                {formatDateTimeVn(draftSavedAt)}
-              </span>
-            ) : null}
-
-            {result ? (
+    <>
+      <header className="h-12 shrink-0 border-b border-border bg-card px-3.5 flex items-center justify-between gap-3">
+        {/* Left: Sidebar Toggle + Store + Date / Title */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Tooltip>
+            <TooltipTrigger asChild>
               <Button
-                variant="outline"
-                size="sm"
-                className="h-8 text-xs"
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Bắt đầu phiên đối chiếu mới? Dữ liệu chưa chốt sẽ được xóa khỏi màn hình hiện tại.",
-                    )
-                  ) {
-                    resetSession();
-                  }
-                }}
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0"
+                onClick={toggleSidebar}
+                aria-label={
+                  sidebarCollapsed ? "Mở menu" : "Thu gọn menu"
+                }
               >
-                <RotateCcw className="size-3.5" />
-                <span className="hidden sm:inline">Phiên mới</span>
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-4"
+                  />
+                ) : (
+                  <PanelLeftClose
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-4"
+                  />
+                )}
               </Button>
-            ) : null}
-          </>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {sidebarCollapsed ? "Mở menu" : "Thu gọn menu"}
+            </TooltipContent>
+          </Tooltip>
+
+          <span
+            aria-hidden="true"
+            className="h-4 w-px bg-border shrink-0 hidden sm:block"
+          />
+
+          {activeRoute === "reconcile" ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-[13px] font-semibold tracking-tight truncate hidden md:block">
+                {storeName}
+              </h1>
+              <h1 className="text-[13px] font-semibold tracking-tight truncate md:hidden">
+                {ROUTE_TITLES.reconcile}
+              </h1>
+              <span
+                aria-hidden="true"
+                className="text-border hidden md:inline"
+              >
+                /
+              </span>
+              <label className="sr-only" htmlFor="header-reconcile-date">
+                Ngày đối chiếu
+              </label>
+              <VnDateInput
+                id="header-reconcile-date"
+                value={reconcileDate}
+                onChange={setReconcileDate}
+                disabled={step !== 1}
+                title={
+                  step !== 1
+                    ? "Quay lại Bước 1 để thay đổi ngày đối chiếu"
+                    : undefined
+                }
+                ariaLabel="Ngày đối chiếu (DD/MM/YYYY)"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs text-muted-foreground hidden md:inline truncate">
+                {storeName}
+              </span>
+              <span
+                aria-hidden="true"
+                className="text-border hidden md:inline"
+              >
+                /
+              </span>
+              <h1 className="text-[13px] font-semibold tracking-tight truncate">
+                {ROUTE_TITLES[activeRoute]}
+              </h1>
+            </div>
+          )}
+        </div>
+
+        {/* Center: Inline 3-step Progress Indicator */}
+        {activeRoute === "reconcile" ? (
+          <nav
+            aria-label="Quy trình đối chiếu 3 bước"
+            className="hidden md:flex items-center gap-0.5 lg:gap-1 shrink-0"
+          >
+            {STEPS.map((s, idx) => {
+              const isCurrent = step === s.id;
+              const isDone = step > s.id;
+              const clickable = s.id === 1 || Boolean(result);
+
+              return (
+                <div key={s.id} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={!clickable}
+                    onClick={() => clickable && setStep(s.id)}
+                    aria-current={isCurrent ? "step" : undefined}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md px-1.5 lg:px-2 py-1 text-xs transition-[color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      isCurrent && "text-foreground font-medium bg-muted",
+                      isDone &&
+                        !isCurrent &&
+                        "text-muted-foreground hover:text-foreground hover:bg-muted/60",
+                      !isCurrent &&
+                        !isDone &&
+                        "text-muted-foreground hover:text-foreground hover:bg-muted/60",
+                      !clickable &&
+                        "opacity-45 cursor-not-allowed hover:bg-transparent hover:text-muted-foreground",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-4 rounded-full inline-flex items-center justify-center text-[10px] font-semibold tabular-nums leading-none",
+                        isCurrent && "bg-foreground text-background",
+                        isDone &&
+                          !isCurrent &&
+                          "bg-[var(--diff-ok-fg)] text-white",
+                        !isCurrent &&
+                          !isDone &&
+                          "border border-border text-muted-foreground bg-card",
+                      )}
+                    >
+                      {isDone ? (
+                        <Check
+                          strokeWidth={2.5}
+                          aria-hidden="true"
+                          className="size-2.5"
+                        />
+                      ) : (
+                        s.id
+                      )}
+                    </span>
+                    <span className="whitespace-nowrap">{s.label}</span>
+                  </button>
+                  {idx < STEPS.length - 1 ? (
+                    <ChevronRight
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="size-3.5 text-muted-foreground/50 shrink-0"
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
+          </nav>
         ) : null}
 
-        <Tooltip>
-          <TooltipTrigger asChild>
+        {/* Right: Save Status + Reset + Theme */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeRoute === "reconcile" ? (
+            <>
+              {isSavingDraft ? (
+                <span
+                  aria-live="polite"
+                  className="hidden xl:inline-flex items-center gap-1 text-[11px] text-muted-foreground px-1.5"
+                >
+                  <Loader2
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-3 animate-spin"
+                  />
+                  Đang lưu…
+                </span>
+              ) : draftSavedAt ? (
+                <span
+                  aria-live="polite"
+                  className="hidden xl:inline-flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums px-1.5"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-[var(--diff-ok-fg)]"
+                  />
+                  {formatDateTimeVn(draftSavedAt)}
+                </span>
+              ) : null}
+
+              {result ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs px-2.5"
+                  onClick={() => setConfirmResetOpen(true)}
+                >
+                  <RotateCcw
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-3"
+                  />
+                  <span className="hidden sm:inline">Làm mới</span>
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </header>
+
+      <Dialog open={confirmResetOpen} onOpenChange={setConfirmResetOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Bắt đầu lượt đối chiếu mới?</DialogTitle>
+            <DialogDescription>
+              Dữ liệu chưa lưu sẽ được xóa khỏi màn hình để bạn chọn bộ file
+              khác.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
             <Button
               variant="outline"
-              size="icon"
-              className="size-8 shrink-0"
-              onClick={toggleTheme}
-              aria-label={
-                resolvedTheme === "dark"
-                  ? "Chuyển sang chế độ sáng"
-                  : "Chuyển sang chế độ tối"
-              }
+              onClick={() => setConfirmResetOpen(false)}
             >
-              {resolvedTheme === "dark" ? (
-                <Sun className="size-4 text-brand-gold" />
-              ) : (
-                <Moon className="size-4 text-primary" />
-              )}
+              Hủy
             </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {resolvedTheme === "dark"
-              ? "Chuyển sang giao diện sáng"
-              : "Chuyển sang giao diện tối"}
-          </TooltipContent>
-        </Tooltip>
-      </div>
-    </header>
+            <Button onClick={handleConfirmReset}>Bắt đầu mới</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

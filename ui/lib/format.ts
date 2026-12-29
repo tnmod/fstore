@@ -22,7 +22,15 @@ export function formatDateVn(isoDate?: string | null): string {
 
 export function formatDateTimeVn(iso?: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T"));
+  // SQLite datetime('now') stores UTC as "YYYY-MM-DD HH:MM:SS" without a timezone suffix.
+  // Append 'Z' when there is no explicit offset so JS converts accurately to Vietnam local time.
+  const trimmed = iso.trim();
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)
+    ? `${trimmed.replace(" ", "T")}Z`
+    : trimmed.includes("T")
+      ? trimmed
+      : trimmed.replace(" ", "T");
+  const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString("vi-VN", {
     day: "2-digit",
@@ -61,28 +69,34 @@ export function todayIsoDate(): string {
 export function inputFileTypeLabel(t: InputFileType): string {
   switch (t) {
     case "masterWorkbook":
-      return "Excel tổng tháng (Master)";
+      return "File tổng tháng";
     case "nhapKho":
-      return "Nhập kho (Bán thành phẩm / CK)";
+      return "Nhập kho";
     case "salesPos":
-      return "Bán hàng POS";
+      return "Bán hàng";
     case "xuatHuy":
-      return "Xuất hủy / Xuất kho";
+      return "Xuất hủy";
+    case "kitchenLoss":
+      return "Phiếu hủy bếp (XH)";
     case "kiemKe":
       return "Kiểm kê cuối ngày";
     default:
-      return "Chưa xác định";
+      return "Chưa rõ loại file";
   }
 }
 
 export function sourceShortLabel(source: string): string {
   switch (source.toUpperCase()) {
+    case "ALL":
+      return "Tất cả";
     case "NHAP":
       return "Nhập kho";
     case "SALES":
-      return "Bán POS";
+      return "Bán hàng";
     case "XUAT":
       return "Xuất hủy";
+    case "KITCHEN_LOSS":
+      return "Hủy bếp";
     case "KIEMKE":
       return "Kiểm kê";
     default:
@@ -92,16 +106,16 @@ export function sourceShortLabel(source: string): string {
 
 export const DISCREPANCY_REASON_OPTIONS = [
   "Chưa rõ lý do",
-  "Bấm nhầm mã",
-  "Hủy sót",
+  "Bán nhầm mã",
+  "Quên ghi hủy",
   "Nhập thiếu / dư",
   "Kiểm kê nhầm",
-  "Bán sai mã POS",
+  "Sai mã bán hàng",
   "Khác",
 ] as const;
 
 export const OVERRIDE_FIELD_LABELS: Record<string, string> = {
-  prevStock: "Tồn trước",
+  prevStock: "Tồn đầu",
   nhap: "Nhập",
   ban: "Bán",
   xuatHuy: "Xuất hủy",

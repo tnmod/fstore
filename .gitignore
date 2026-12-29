@@ -36,3 +36,19 @@ Desktop.ini
 # Rust / Tauri
 core/target/
 core/gen/schemas/
+
+/example
+/input/
+~$*.xlsx
+*.fstore_tmp.xlsx
+*.fstore_stage.xlsx
+milestone0_poc_*_out.xlsx
+OUTPUT_*.xlsx
+*.key
+*.pem
+.tauri/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3

@@ -1,16 +1,10 @@
 import { useState } from "react";
 import { ArrowRight, Info, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -27,11 +21,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { extractErrorMessage } from "@/lib/format";
+import { extractErrorMessage, sourceShortLabel } from "@/lib/format";
 import { useConfigStore } from "@/store/useConfigStore";
 
 export function AliasMappingTab() {
   const aliases = useConfigStore((s) => s.aliases);
+  const masterItems = useConfigStore((s) => s.masterItems);
   const upsertAlias = useConfigStore((s) => s.upsertAlias);
   const deleteAlias = useConfigStore((s) => s.deleteAlias);
 
@@ -42,13 +37,36 @@ export function AliasMappingTab() {
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const handleSave = async () => {
-    if (!sourceCode.trim() || !targetItemId.trim()) return;
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const src = sourceCode.trim().toUpperCase();
+    const tgt = targetItemId.trim().toUpperCase();
+    if (!src || !tgt) {
+      const msg = "Vui lòng nhập đầy đủ mã phụ và mã chính.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (src === tgt) {
+      const msg = `Mã '${src}' không thể tự gộp vào chính nó.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+    const isActiveMaster = masterItems.some(
+      (m) => m.isActive && m.itemId.trim().toUpperCase() === src,
+    );
+    if (isActiveMaster) {
+      const msg = `Mã '${src}' đang có trong danh mục chính — không thể đặt làm mã phụ.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
     setError(null);
     try {
       await upsertAlias({
-        sourceCode: sourceCode.trim().toUpperCase(),
-        targetItemId: targetItemId.trim().toUpperCase(),
+        sourceCode: src,
+        targetItemId: tgt,
         sourceNameHint: sourceNameHint.trim() || null,
         appliesTo,
         note: note.trim() || null,
@@ -57,25 +75,38 @@ export function AliasMappingTab() {
       setTargetItemId("");
       setSourceNameHint("");
       setNote("");
+      toast.success(`Đã gộp mã ${src} → ${tgt}`);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      const msg = extractErrorMessage(err);
+      setError(msg);
+      toast.error(msg);
+    }
+  };
+
+  const handleDelete = async (code: string) => {
+    try {
+      await deleteAlias(code);
+      toast.success(`Đã xóa cặp mã ${code}`);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
     }
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Alert variant="info">
-        <Info />
-        <AlertTitle>Lưu ý kiểm tra mã POS cho dòng Pound Cake</AlertTitle>
+        <Info strokeWidth={1.75} aria-hidden="true" />
+        <AlertTitle>Lưu ý mã bán hàng cho dòng Pound Cake</AlertTitle>
         <AlertDescription>
-          <span>
-            Mặc định đã cấu hình sẵn{" "}
-            <code className="font-mono font-semibold">VN102159 → VN201074</code>{" "}
-            (Caramel Walnut Pound Cake). Vui lòng xác minh thêm xem{" "}
-            <code className="font-mono font-semibold">VN201075</code>{" "}
-            <em>((CK) SEMI CHOCOLATE POUND CAKE)</em> có mã bán POS khác nhau hay
-            không để bổ sung kịp thời.
-          </span>
+          Hệ thống đã gộp sẵn{" "}
+          <code translate="no" className="font-mono font-semibold text-foreground">
+            VN102159 → VN201074
+          </code>{" "}
+          (Caramel Walnut Pound Cake). Bạn nhớ kiểm tra thêm xem{" "}
+          <code translate="no" className="font-mono font-semibold text-foreground">
+            VN201075
+          </code>{" "}
+          <em>(Chocolate Pound Cake)</em> có dùng mã bán khác không nhé.
         </AlertDescription>
       </Alert>
 
@@ -85,120 +116,145 @@ export function AliasMappingTab() {
         </Alert>
       ) : null}
 
-      <Card className="py-4 gap-3">
-        <CardHeader className="px-4 pb-0">
-          <CardTitle className="text-sm">
-            Bảng ánh xạ SKU tương đương (Alias · {aliases.length} cặp)
-          </CardTitle>
-          <CardDescription>
-            Tự động cộng dồn sản lượng từ mã bán POS / mã phụ về đúng dòng mã
-            kho / CK trong Master List.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="px-4 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 p-3 rounded-xl border border-border bg-muted/35">
-            <Input
-              className="lg:col-span-2 h-8 text-xs bg-background font-mono uppercase"
-              placeholder="Mã POS"
-              value={sourceCode}
-              onChange={(e) => setSourceCode(e.target.value)}
-            />
-            <Input
-              className="lg:col-span-2 h-8 text-xs bg-background font-mono uppercase"
-              placeholder="Mã Master"
-              value={targetItemId}
-              onChange={(e) => setTargetItemId(e.target.value)}
-            />
-            <Input
-              className="sm:col-span-2 lg:col-span-4 h-8 text-xs bg-background"
-              placeholder="Gợi ý tên bánh..."
-              value={sourceNameHint}
-              onChange={(e) => setSourceNameHint(e.target.value)}
-            />
-            <Select value={appliesTo} onValueChange={setAppliesTo}>
-              <SelectTrigger
-                size="sm"
-                className="lg:col-span-2 h-8 text-xs bg-background w-full"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">Mọi nguồn</SelectItem>
-                <SelectItem value="SALES">Chỉ Bán POS</SelectItem>
-                <SelectItem value="NHAP">Chỉ Nhập kho</SelectItem>
-                <SelectItem value="XUAT">Chỉ Xuất hủy</SelectItem>
-                <SelectItem value="KIEMKE">Chỉ Kiểm kê</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button
-              size="sm"
-              className="lg:col-span-2 h-8 text-xs whitespace-nowrap"
-              disabled={!sourceCode.trim() || !targetItemId.trim()}
-              onClick={() => void handleSave()}
-            >
-              <Plus className="size-3.5" />
-              Lưu Alias
-            </Button>
-            <Input
-              className="sm:col-span-2 lg:col-span-12 h-8 text-xs bg-background"
-              placeholder="Ghi chú tùy chọn (VD: Cặp mã POS và mã kho CK cùng loại bánh)..."
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
+      <section className="rounded-lg border border-border bg-card overflow-hidden">
+        <div className="px-4 py-3 border-b border-border">
+          <h2 className="text-xs font-semibold text-foreground">
+            Mã gộp chung (
+            <span className="font-mono tabular-nums">{aliases.length}</span> cặp)
+          </h2>
+          <p className="text-[11px] text-muted-foreground mt-0.5">
+            Dùng khi một loại bánh có mã bán hàng khác mã kho — số lượng sẽ tự
+            cộng dồn về đúng một dòng.
+          </p>
+        </div>
 
-          <div className="rounded-xl border border-border/80 overflow-hidden">
-            <Table ariaLabel="Bảng ánh xạ SKU Alias">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-48">Ánh xạ</TableHead>
-                  <TableHead>Gợi ý tên nguồn</TableHead>
-                  <TableHead className="w-28">Áp dụng</TableHead>
-                  <TableHead>Ghi chú</TableHead>
-                  <TableHead className="text-right w-16">Xóa</TableHead>
+        <form
+          onSubmit={(e) => void handleSave(e)}
+          className="px-4 py-3 border-b border-border bg-sidebar grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2"
+        >
+          <Input
+            className="lg:col-span-2 bg-card font-mono uppercase"
+            placeholder="Mã phụ"
+            aria-label="Mã phụ cần gộp"
+            autoComplete="off"
+            spellCheck={false}
+            value={sourceCode}
+            onChange={(e) => setSourceCode(e.target.value)}
+          />
+          <Input
+            className="lg:col-span-2 bg-card font-mono uppercase"
+            placeholder="Mã chính"
+            aria-label="Mã chính trong danh mục"
+            autoComplete="off"
+            spellCheck={false}
+            value={targetItemId}
+            onChange={(e) => setTargetItemId(e.target.value)}
+          />
+          <Input
+            className="sm:col-span-2 lg:col-span-4 bg-card"
+            placeholder="Tên bánh (không bắt buộc)…"
+            aria-label="Tên bánh"
+            autoComplete="off"
+            value={sourceNameHint}
+            onChange={(e) => setSourceNameHint(e.target.value)}
+          />
+          <Select value={appliesTo} onValueChange={setAppliesTo}>
+            <SelectTrigger
+              aria-label="Áp dụng cho file nào"
+              className="lg:col-span-2 bg-card w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ALL">Tất cả file</SelectItem>
+              <SelectItem value="SALES">Chỉ Bán hàng</SelectItem>
+              <SelectItem value="NHAP">Chỉ Nhập kho</SelectItem>
+              <SelectItem value="XUAT">Chỉ Xuất hủy</SelectItem>
+              <SelectItem value="KIEMKE">Chỉ Kiểm kê</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            type="submit"
+            className="lg:col-span-2 whitespace-nowrap"
+            disabled={!sourceCode.trim() || !targetItemId.trim()}
+          >
+            <Plus strokeWidth={1.75} aria-hidden="true" />
+            Thêm cặp mã
+          </Button>
+          <Input
+            className="sm:col-span-2 lg:col-span-12 bg-card"
+            placeholder="Ghi chú thêm (nếu có)…"
+            aria-label="Ghi chú"
+            autoComplete="off"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </form>
+
+        <Table ariaLabel="Danh sách mã gộp chung">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-52">Mã gộp</TableHead>
+              <TableHead>Tên sản phẩm</TableHead>
+              <TableHead className="w-24">Áp dụng</TableHead>
+              <TableHead>Ghi chú</TableHead>
+              <TableHead className="text-right w-14">Xóa</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {aliases.length === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={5}
+                  className="text-center py-8 text-xs text-muted-foreground"
+                >
+                  Chưa có cặp mã nào được gộp chung.
+                </TableCell>
+              </TableRow>
+            ) : (
+              aliases.map((a) => (
+                <TableRow key={a.sourceCode}>
+                  <TableCell className="text-xs font-mono">
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <span translate="no">{a.sourceCode}</span>
+                      <ArrowRight
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="size-3 text-muted-foreground"
+                      />
+                      <span translate="no" className="font-semibold">
+                        {a.targetItemId}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {a.sourceNameHint ?? "—"}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="text-[10px]">
+                      {sourceShortLabel(a.appliesTo)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground whitespace-normal max-w-64 leading-relaxed">
+                    {a.note ?? "—"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 hover:text-destructive"
+                      aria-label={`Xóa cặp mã ${a.sourceCode}`}
+                      onClick={() => void handleDelete(a.sourceCode)}
+                    >
+                      <Trash2 strokeWidth={1.75} aria-hidden="true" />
+                    </Button>
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {aliases.map((a) => (
-                  <TableRow key={a.sourceCode}>
-                    <TableCell className="text-xs font-mono">
-                      <div className="flex items-center gap-1.5 font-semibold">
-                        <span>{a.sourceCode}</span>
-                        <ArrowRight className="size-3.5 text-brand-gold" />
-                        <span className="text-sky-700 dark:text-sky-300">
-                          {a.targetItemId}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {a.sourceNameHint ?? "—"}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="text-[10px]">
-                        {a.appliesTo}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground whitespace-normal max-w-64 leading-relaxed">
-                      {a.note ?? "—"}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 text-muted-foreground hover:text-destructive"
-                        aria-label={`Xóa alias ${a.sourceCode}`}
-                        onClick={() => void deleteAlias(a.sourceCode)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </section>
     </div>
   );
 }

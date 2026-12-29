@@ -1,14 +1,8 @@
 import { ArrowLeftRight, CheckCircle2, Link2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -44,38 +38,50 @@ export function DiscrepancyTab() {
 
   if (discrepancyRows.length === 0) {
     return (
-      <Card className="border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/25">
-        <CardContent className="py-12 text-center space-y-2">
-          <CheckCircle2 className="size-10 text-emerald-600 dark:text-emerald-400 mx-auto" />
-          <div className="font-semibold text-emerald-900 dark:text-emerald-200">
-            Toàn bộ {result.rows.length} sản phẩm đã khớp 100% (Chênh lệch = 0).
-          </div>
-          <p className="text-xs text-emerald-800/80 dark:text-emerald-300/80">
-            Bạn có thể chuyển sang Bước 3 để chốt phiên và xuất Excel.
-          </p>
-        </CardContent>
-      </Card>
+      <div className="rounded-lg border border-border bg-card py-14 text-center space-y-2">
+        <CheckCircle2
+          strokeWidth={1.75}
+          aria-hidden="true"
+          className="size-8 text-[var(--diff-ok-fg)] mx-auto"
+        />
+        <div className="text-sm font-semibold text-foreground">
+          Toàn bộ {result.rows.length} sản phẩm đã khớp 100%
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Chênh lệch bằng 0 trên mọi sản phẩm. Chuyển sang bước Xuất dữ liệu
+          để lưu và tải file Excel.
+        </p>
+      </div>
     );
   }
 
   return (
     <div className="space-y-4">
       {pairs.length > 0 ? (
-        <Card className="py-4 gap-3 border-brand-gold/40 bg-brand-gold-soft/35 dark:bg-brand-gold-soft/20">
-          <CardHeader className="px-4 pb-0">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <ArrowLeftRight className="size-4 text-brand-gold" />
-              Gợi ý ghép cặp nghi ngờ bấm nhầm (+k / −k)
-            </CardTitle>
-            <CardDescription>
-              Các cặp cùng nhóm hàng có chênh lệch đối xứng. Xác nhận 1 lần để
-              tự liên kết ghi chú cho cả 2 mã khi xuất sheet{" "}
-              <code className="font-mono text-[11px]">NOTE LỆCH</code>.
-            </CardDescription>
-          </CardHeader>
-          <CardContent
+        <section aria-label="Gợi ý ghép cặp bấm nhầm" className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <ArrowLeftRight
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="size-4 text-foreground"
+              />
+              <h2 className="text-xs font-semibold text-foreground">
+                Gợi ý các cặp nghi bán nhầm mã
+              </h2>
+              <Badge variant="outline" className="font-mono tabular-nums">
+                {pairs.length}
+              </Badge>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Xác nhận 1 lần để tự ghi chú liên kết cho cả 2 sản phẩm khi xuất
+              bảng <code className="font-mono">NOTE LỆCH</code>.
+            </p>
+          </div>
+
+          <div
             className={cn(
-              "px-4 grid gap-3",
+              "grid gap-3",
               pairs.length > 1 ? "grid-cols-1 xl:grid-cols-2" : "grid-cols-1",
             )}
           >
@@ -87,57 +93,77 @@ export function DiscrepancyTab() {
                 <div
                   key={`${p.posItemId}-${p.negItemId}`}
                   className={cn(
-                    "rounded-xl border bg-card p-3.5 space-y-3 shadow-xs transition-colors",
+                    "rounded-lg border bg-card p-3.5 space-y-3 transition-colors",
                     isPaired
-                      ? "border-emerald-400 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/25"
-                      : "border-border/80",
+                      ? "border-emerald-300 dark:border-emerald-800"
+                      : "border-border",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <Badge variant="outline" className="text-[10px] h-5 px-1.5">
+                      <Badge variant="outline" className="text-[10px]">
                         {p.productGroup}
                       </Badge>
                       {p.isExactOffset ? (
-                        <Badge className="bg-brand-gold text-white text-[10px] h-5 px-1.5">
+                        <Badge variant="secondary" className="text-[10px]">
                           Đối xứng chuẩn
                         </Badge>
                       ) : null}
                     </div>
-                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                    <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
                       Độ khớp: {p.score} điểm
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-xs">
-                    <div className="min-w-0 rounded-lg bg-muted/45 border border-border/60 p-2.5">
-                      <div className="font-mono font-semibold">
-                        {p.posItemId}
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 text-xs">
+                    <div className="min-w-0 rounded-md border border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)]/60 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          translate="no"
+                          className="font-mono font-semibold text-foreground"
+                        >
+                          {p.posItemId}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded border border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] font-mono font-semibold tabular-nums text-[11px]">
+                          {formatDiff(p.posDiff)}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-muted-foreground truncate mt-0.5">
+                      <div
+                        className="text-[11px] text-muted-foreground truncate mt-1"
+                        title={p.posItemName}
+                      >
                         {p.posItemName}
                       </div>
-                      <span className="inline-block mt-1.5 px-2 py-0.5 rounded-md bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] font-bold tabular-nums text-[11px]">
-                        {formatDiff(p.posDiff)}
-                      </span>
                     </div>
 
-                    <ArrowLeftRight className="size-4 text-muted-foreground shrink-0" />
+                    <ArrowLeftRight
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className="size-3.5 text-muted-foreground shrink-0"
+                    />
 
-                    <div className="min-w-0 rounded-lg bg-muted/45 border border-border/60 p-2.5 text-right">
-                      <div className="font-mono font-semibold">
-                        {p.negItemId}
+                    <div className="min-w-0 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)]/60 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          translate="no"
+                          className="font-mono font-semibold text-foreground"
+                        >
+                          {p.negItemId}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] font-mono font-semibold tabular-nums text-[11px]">
+                          {formatDiff(p.negDiff)}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-muted-foreground truncate mt-0.5">
+                      <div
+                        className="text-[11px] text-muted-foreground truncate mt-1"
+                        title={p.negItemName}
+                      >
                         {p.negItemName}
                       </div>
-                      <span className="inline-block mt-1.5 px-2 py-0.5 rounded-md bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] border border-[var(--diff-surplus-border)] font-bold tabular-nums text-[11px]">
-                        {formatDiff(p.negDiff)}
-                      </span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
                     <span className="text-[11px] text-muted-foreground">
                       {p.reasonHint}
                     </span>
@@ -145,23 +171,35 @@ export function DiscrepancyTab() {
                       size="sm"
                       variant={isPaired ? "outline" : "default"}
                       className={cn(
-                        "h-7 text-xs shrink-0",
                         isPaired &&
-                          "border-emerald-500 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40",
+                          "border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
                       )}
-                      onClick={() =>
-                        confirmMiskeyPair(p.posItemId, p.negItemId, p.reasonHint)
-                      }
+                      onClick={() => {
+                        const pairedNow = confirmMiskeyPair(
+                          p.posItemId,
+                          p.negItemId,
+                          p.reasonHint,
+                        );
+                        if (pairedNow) {
+                          toast.success(
+                            `Đã ghép cặp ${p.posItemId} ↔ ${p.negItemId}`,
+                          );
+                        } else {
+                          toast.info(
+                            `Đã hủy ghép cặp ${p.posItemId} ↔ ${p.negItemId}`,
+                          );
+                        }
+                      }}
                     >
                       {isPaired ? (
                         <>
-                          <CheckCircle2 className="size-3.5" />
+                          <CheckCircle2 strokeWidth={1.75} aria-hidden="true" />
                           Đã ghép cặp
                         </>
                       ) : (
                         <>
-                          <Link2 className="size-3.5" />
-                          Xác nhận bấm nhầm
+                          <Link2 strokeWidth={1.75} aria-hidden="true" />
+                          Xác nhận nhầm
                         </>
                       )}
                     </Button>
@@ -169,118 +207,119 @@ export function DiscrepancyTab() {
                 </div>
               );
             })}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       ) : null}
 
-      <Card className="py-4 gap-3">
-        <CardHeader className="px-4 pb-0">
-          <CardTitle className="text-sm">
-            Danh sách {discrepancyRows.length} mã có chênh lệch ≠ 0
-          </CardTitle>
-          <CardDescription>
-            Ghi chú tại đây được lưu vào SQLite và xuất sang sheet{" "}
-            <code className="font-mono text-[11px]">NOTE LỆCH</code> (cột A:E) ở
-            Bước 3.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="px-4">
-          <div className="rounded-xl border border-border/80 overflow-hidden">
-            <Table ariaLabel="Danh sách mã chênh lệch">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-24 px-2.5">Mã hàng</TableHead>
-                  <TableHead className="min-w-40 px-2.5">Tên bánh</TableHead>
-                  <TableHead className="w-16 px-2 text-center">Lệch</TableHead>
-                  <TableHead className="w-36 px-2">Loại lý do</TableHead>
-                  <TableHead className="w-28 px-2">Ghép cặp</TableHead>
-                  <TableHead className="min-w-44 px-2.5">Ghi chú chi tiết</TableHead>
+      <section
+        aria-label="Danh sách mã chênh lệch"
+        className="rounded-lg border border-border bg-card overflow-hidden"
+      >
+        <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-xs font-semibold text-foreground">
+            Danh sách {discrepancyRows.length} sản phẩm bị lệch
+          </h2>
+          <span className="text-[11px] text-muted-foreground">
+            Tự ghi vào trang{" "}
+            <code className="font-mono">NOTE LỆCH</code> khi xuất Excel.
+          </span>
+        </div>
+
+        <Table ariaLabel="Danh sách mã chênh lệch">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-28">Mã hàng</TableHead>
+              <TableHead className="min-w-44">Tên bánh</TableHead>
+              <TableHead className="w-20 text-right">Chênh lệch</TableHead>
+              <TableHead className="w-40">Lý do</TableHead>
+              <TableHead className="w-28">Mã đi kèm</TableHead>
+              <TableHead className="min-w-52">Ghi chú</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {discrepancyRows.map((row) => {
+              const note = discrepancyNotes[row.itemId];
+              const isPos = row.diff > 0;
+              return (
+                <TableRow key={row.itemId}>
+                  <TableCell
+                    translate="no"
+                    className="font-mono text-xs font-medium"
+                  >
+                    {row.itemId}
+                  </TableCell>
+                  <TableCell
+                    className="text-xs max-w-56 truncate"
+                    title={row.itemName}
+                  >
+                    {row.itemName}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <span
+                      className={cn(
+                        "inline-flex items-center justify-end min-w-12 px-1.5 py-0.5 rounded-md border font-mono font-semibold text-xs tabular-nums leading-tight",
+                        isPos
+                          ? "border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)]"
+                          : "border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)]",
+                      )}
+                    >
+                      {formatDiff(row.diff)}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <Select
+                      value={note?.reasonType ?? "Chưa rõ lý do"}
+                      onValueChange={(val) =>
+                        upsertDiscrepancyNote(row.itemId, {
+                          reasonType: val,
+                        })
+                      }
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        aria-label={`Loại lý do cho ${row.itemId}`}
+                        className="w-full bg-background"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {DISCREPANCY_REASON_OPTIONS.map((opt) => (
+                          <SelectItem key={opt} value={opt} className="text-xs">
+                            {opt}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs">
+                    {note?.pairedItemId ? (
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        ↔ {note.pairedItemId}
+                      </Badge>
+                    ) : (
+                      <span className="text-muted-foreground/50">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Input
+                      value={note?.note ?? ""}
+                      onChange={(e) =>
+                        upsertDiscrepancyNote(row.itemId, {
+                          note: e.target.value,
+                        })
+                      }
+                      placeholder="Nhập nguyên nhân kiểm tra được…"
+                      aria-label={`Ghi chú chi tiết cho ${row.itemId}`}
+                      autoComplete="off"
+                      className="h-7 text-xs bg-background"
+                    />
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {discrepancyRows.map((row) => {
-                  const note = discrepancyNotes[row.itemId];
-                  const isPos = row.diff > 0;
-                  return (
-                    <TableRow key={row.itemId}>
-                      <TableCell className="px-2.5 font-mono text-xs font-semibold">
-                        {row.itemId}
-                      </TableCell>
-                      <TableCell className="px-2.5 text-xs max-w-44 truncate">
-                        {row.itemName}
-                      </TableCell>
-                      <TableCell className="px-2 text-center">
-                        <span
-                          className={cn(
-                            "inline-flex items-center justify-center min-w-11 px-1.5 py-0.5 rounded-md font-bold text-xs tabular-nums border",
-                            isPos
-                              ? "bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] border-transparent"
-                              : "bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] border-[var(--diff-surplus-border)]",
-                          )}
-                        >
-                          {formatDiff(row.diff)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="px-2">
-                        <Select
-                          value={note?.reasonType ?? "Chưa rõ lý do"}
-                          onValueChange={(val) =>
-                            upsertDiscrepancyNote(row.itemId, {
-                              reasonType: val,
-                            })
-                          }
-                        >
-                          <SelectTrigger
-                            size="sm"
-                            className="h-8 text-xs w-full bg-background"
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {DISCREPANCY_REASON_OPTIONS.map((opt) => (
-                              <SelectItem
-                                key={opt}
-                                value={opt}
-                                className="text-xs"
-                              >
-                                {opt}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </TableCell>
-                      <TableCell className="px-2 font-mono text-xs">
-                        {note?.pairedItemId ? (
-                          <Badge
-                            variant="secondary"
-                            className="font-mono text-[10px] px-1.5"
-                          >
-                            ↔ {note.pairedItemId}
-                          </Badge>
-                        ) : (
-                          <span className="text-muted-foreground/60">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="px-2.5">
-                        <Input
-                          value={note?.note ?? ""}
-                          onChange={(e) =>
-                            upsertDiscrepancyNote(row.itemId, {
-                              note: e.target.value,
-                            })
-                          }
-                          placeholder="Nhập nguyên nhân kiểm tra được..."
-                          className="h-8 text-xs bg-background"
-                        />
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </section>
     </div>
   );
 }

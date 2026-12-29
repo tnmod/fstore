@@ -122,6 +122,183 @@ pub struct RawInventoryRow {
     pub quantity: f64,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct KitchenLossVoucherData {
+    pub file_name: String,
+    pub voucher_code: String,
+    pub voucher_date: Option<String>, // YYYY-MM-DD
+    pub reason: String,
+    pub status: Option<String>,
+    pub is_kitchen_loss_reason: bool,
+    pub rows: Vec<RawMovementRow>,
+}
+
+/// Fold Vietnamese accented vowels and đ/Đ into ASCII lowercase so tone-placement
+/// variants like "huỷ" and "hủy" normalize identically.
+pub fn strip_vi_diacritics(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let mapped = match ch {
+            'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ'
+            | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' | 'À' | 'Á' | 'Ả' | 'Ã' | 'Ạ' | 'Ă' | 'Ằ' | 'Ắ' | 'Ẳ'
+            | 'Ẵ' | 'Ặ' | 'Â' | 'Ầ' | 'Ấ' | 'Ẩ' | 'Ẫ' | 'Ậ' => 'a',
+            'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' | 'È' | 'É'
+            | 'Ẻ' | 'Ẽ' | 'Ẹ' | 'Ê' | 'Ề' | 'Ế' | 'Ể' | 'Ễ' | 'Ệ' => 'e',
+            'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' | 'Ì' | 'Í' | 'Ỉ' | 'Ĩ' | 'Ị' => 'i',
+            'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ'
+            | 'ớ' | 'ở' | 'ỡ' | 'ợ' | 'Ò' | 'Ó' | 'Ỏ' | 'Õ' | 'Ọ' | 'Ô' | 'Ồ' | 'Ố' | 'Ổ'
+            | 'Ỗ' | 'Ộ' | 'Ơ' | 'Ờ' | 'Ớ' | 'Ở' | 'Ỡ' | 'Ợ' => 'o',
+            'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' | 'Ù' | 'Ú'
+            | 'Ủ' | 'Ũ' | 'Ụ' | 'Ư' | 'Ừ' | 'Ứ' | 'Ử' | 'Ữ' | 'Ự' => 'u',
+            'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' | 'Ỳ' | 'Ý' | 'Ỷ' | 'Ỹ' | 'Ỵ' => 'y',
+            'đ' | 'Đ' => 'd',
+            c => c.to_ascii_lowercase(),
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+fn norm_ascii_header(s: &str) -> String {
+    strip_vi_diacritics(&norm_header(s))
+}
+
+/// Returns true only when the voucher's `Lý do hủy` indicates Kitchen Loss / hủy bếp.
+pub fn is_kitchen_loss_reason(reason: &str) -> bool {
+    let folded = norm_ascii_header(reason);
+    if folded.is_empty() {
+        return false;
+    }
+    folded.contains("loss kitchen")
+        || folded.contains("kitchen")
+        || folded
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "bep")
+}
+
+fn is_total_footer_label(s: &str) -> bool {
+    let folded = norm_ascii_header(s);
+    folded == "tong" || folded == "tong cong" || folded.starts_with("tong ") || folded == "total"
+}
+
+fn extract_meta_value(range: &Range<Data>, row: usize, label_col: usize) -> Option<String> {
+    let raw = cell_to_string(range.get((row, label_col)));
+    if let Some((_, rhs)) = raw.split_once(':') {
+        let v = rhs.trim();
+        if !v.is_empty() {
+            return Some(v.to_string());
+        }
+    }
+    for next_c in (label_col + 1)..range.width().min(label_col + 4) {
+        let v = cell_to_string(range.get((row, next_c)));
+        if !v.is_empty() {
+            return Some(v);
+        }
+    }
+    None
+}
+
+struct VoucherMeta {
+    voucher_code: Option<String>,
+    primary_date: Option<String>,
+    fallback_date: Option<String>,
+    reason: Option<String>,
+    status: Option<String>,
+}
+
+fn scan_voucher_metadata(range: &Range<Data>) -> VoucherMeta {
+    let mut meta = VoucherMeta {
+        voucher_code: None,
+        primary_date: None,
+        fallback_date: None,
+        reason: None,
+        status: None,
+    };
+    for r in 0..range.height().min(15) {
+        for c in 0..range.width().min(4) {
+            let cell = cell_to_string(range.get((r, c)));
+            if cell.is_empty() {
+                continue;
+            }
+            let folded = norm_ascii_header(&cell);
+            if meta.voucher_code.is_none() && folded.starts_with("so don") {
+                meta.voucher_code = extract_meta_value(range, r, c);
+            } else if meta.status.is_none() && folded.starts_with("trang thai") {
+                meta.status = extract_meta_value(range, r, c);
+            } else if meta.reason.is_none() && folded.starts_with("ly do") {
+                meta.reason = extract_meta_value(range, r, c);
+            } else if meta.primary_date.is_none()
+                && (folded.starts_with("thoi gian xuat") || folded.starts_with("thoi gian kiem ke"))
+            {
+                if let Some(val) = extract_meta_value(range, r, c) {
+                    meta.primary_date =
+                        parse_date_str(&val, None).map(|d| d.format("%Y-%m-%d").to_string());
+                } else if c + 1 < range.width() {
+                    meta.primary_date = parse_date_cell(range.get((r, c + 1)), None)
+                        .map(|d| d.format("%Y-%m-%d").to_string());
+                }
+            } else if meta.fallback_date.is_none() && folded.starts_with("ngay tao") {
+                if let Some(val) = extract_meta_value(range, r, c) {
+                    meta.fallback_date =
+                        parse_date_str(&val, None).map(|d| d.format("%Y-%m-%d").to_string());
+                }
+            }
+        }
+    }
+    meta
+}
+
+fn find_header_col_ascii(
+    range: &Range<Data>,
+    header_row: usize,
+    needles: &[&str],
+) -> Option<usize> {
+    let width = range.width();
+    for c in 0..width {
+        let h = norm_ascii_header(&cell_to_string(range.get((header_row, c))));
+        if !h.is_empty() && needles.iter().any(|n| h == *n) {
+            return Some(c);
+        }
+    }
+    for c in 0..width {
+        let h = norm_ascii_header(&cell_to_string(range.get((header_row, c))));
+        if !h.is_empty() && needles.iter().any(|n| h.contains(n)) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn find_kitchen_loss_header_row(range: &Range<Data>) -> Option<usize> {
+    let start = 4usize.min(range.height());
+    let end = 20usize.min(range.height().saturating_sub(1));
+    if start > end {
+        return None;
+    }
+    for r in start..=end {
+        let has_code = find_header_col_ascii(range, r, &["ma hang"]).is_some();
+        let has_qty = find_header_col_ascii(range, r, &["so luong"]).is_some();
+        if has_code && has_qty {
+            return Some(r);
+        }
+    }
+    None
+}
+
+fn find_kk_header_row(range: &Range<Data>) -> Option<usize> {
+    let start = 4usize.min(range.height());
+    let end = 15usize.min(range.height().saturating_sub(1));
+    if start > end {
+        return None;
+    }
+    for r in start..=end {
+        if find_header_col_ascii(range, r, &["thuc te"]).is_some() {
+            return Some(r);
+        }
+    }
+    None
+}
+
 fn cell_to_string(cell: Option<&Data>) -> String {
     match cell {
         Some(Data::String(s)) => s.trim().to_string(),
@@ -148,17 +325,67 @@ fn cell_to_string(cell: Option<&Data>) -> String {
     }
 }
 
+fn is_ignored_item_code(code: &str) -> bool {
+    let up = code.trim().to_uppercase();
+    matches!(
+        up.as_str(),
+        "" | "-"
+            | "TỔNG"
+            | "TONG"
+            | "TỔNG CỘNG"
+            | "TONG CONG"
+            | "TOTAL"
+            | "SUBTOTAL"
+            | "CỘNG"
+            | "CONG"
+    )
+}
+
 fn cell_to_f64(cell: Option<&Data>) -> f64 {
     match cell {
         Some(Data::Float(f)) => *f,
         Some(Data::Int(i)) => *i as f64,
         Some(Data::String(s)) => {
-            let clean = s
+            let clean: String = s
                 .trim()
-                .replace(',', "")
                 .replace('₫', "")
-                .replace(' ', "");
-            clean.parse::<f64>().unwrap_or(0.0)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            if clean.is_empty() {
+                return 0.0;
+            }
+            let has_comma = clean.contains(',');
+            let has_dot = clean.contains('.');
+            let normalized = if has_comma && has_dot {
+                let last_comma = clean.rfind(',').unwrap();
+                let last_dot = clean.rfind('.').unwrap();
+                if last_comma > last_dot {
+                    // European/VN style: 1.250,5 -> 1250.5
+                    clean.replace('.', "").replace(',', ".")
+                } else {
+                    // US style: 1,250.5 -> 1250.5
+                    clean.replace(',', "")
+                }
+            } else if has_comma {
+                let parts: Vec<&str> = clean.split(',').collect();
+                let first_digits = parts[0].trim_start_matches('-').trim_start_matches('+');
+                let is_thousands = parts.len() >= 2
+                    && (1..=3).contains(&first_digits.len())
+                    && first_digits.chars().all(|c| c.is_ascii_digit())
+                    && parts[1..]
+                        .iter()
+                        .all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()));
+                if is_thousands {
+                    clean.replace(',', "")
+                } else {
+                    // Vietnamese decimal comma: "0,5" -> "0.5", "1,5" -> "1.5"
+                    clean.replace(',', ".")
+                }
+            } else {
+                clean
+            };
+            normalized.parse::<f64>().unwrap_or(0.0)
         }
         _ => 0.0,
     }
@@ -200,9 +427,9 @@ pub fn parse_date_str(raw: &str, fallback_year: Option<i32>) -> Option<NaiveDate
     if s.is_empty() {
         return None;
     }
-    // Check ISO YYYY-MM-DD
-    if s.len() >= 10 {
-        if let Ok(d) = NaiveDate::parse_from_str(&s[0..10], "%Y-%m-%d") {
+    // Check ISO YYYY-MM-DD safely on UTF-8 char boundaries
+    if let Some(prefix) = s.get(0..10) {
+        if let Ok(d) = NaiveDate::parse_from_str(prefix, "%Y-%m-%d") {
             return Some(d);
         }
     }
@@ -304,10 +531,31 @@ fn pick_month_number(sheet_name: &str) -> Option<u32> {
     None
 }
 
+struct DetectedFileMeta {
+    file_type: InputFileType,
+    selected_sheet: Option<String>,
+    detected_date: Option<String>,
+    row_count: usize,
+    voucher_code: Option<String>,
+    voucher_reason: Option<String>,
+    voucher_status: Option<String>,
+    extra_warning: Option<String>,
+}
+
 fn detect_file_type_from_wb(
     wb: &mut Xlsx<std::io::BufReader<std::fs::File>>,
-) -> (InputFileType, Option<String>, Option<String>, usize) {
+) -> DetectedFileMeta {
     let sheets = wb.sheet_names().to_vec();
+    let empty = |file_type, selected_sheet| DetectedFileMeta {
+        file_type,
+        selected_sheet,
+        detected_date: None,
+        row_count: 0,
+        voucher_code: None,
+        voucher_reason: None,
+        voucher_status: None,
+        extra_warning: None,
+    };
 
     // 1. Master workbook: contains "THÁNG <MM>" sheets
     let mut month_sheets: Vec<(u32, String)> = sheets
@@ -319,7 +567,7 @@ fn detect_file_type_from_wb(
         let selected = month_sheets.last().unwrap().1.clone();
         let (count, last_date) = if let Ok(r) = wb.worksheet_range(&selected) {
             let cnt = (4..r.height())
-                .filter(|&ri| !cell_to_string(r.get((ri, 0))).is_empty())
+                .filter(|&ri| !is_ignored_item_code(&cell_to_string(r.get((ri, 0)))))
                 .count();
             let blocks = scan_day_blocks(&r);
             let ld = blocks.last().and_then(|b| b.date.clone());
@@ -327,10 +575,19 @@ fn detect_file_type_from_wb(
         } else {
             (0, None)
         };
-        return (InputFileType::MasterWorkbook, Some(selected), last_date, count);
+        return DetectedFileMeta {
+            file_type: InputFileType::MasterWorkbook,
+            selected_sheet: Some(selected),
+            detected_date: last_date,
+            row_count: count,
+            voucher_code: None,
+            voucher_reason: None,
+            voucher_status: None,
+            extra_warning: None,
+        };
     }
 
-    // 2. Kiểm kê: sheet "Dữ liệu dùng để import" or row 2 has "item_id"
+    // 2. Kiểm kê template: sheet "Dữ liệu dùng để import" or name contains "kiểm kê"
     if let Some(s) = sheets
         .iter()
         .find(|s| s.to_lowercase().contains("import") || s.to_lowercase().contains("kiểm kê"))
@@ -340,16 +597,25 @@ fn detect_file_type_from_wb(
             .worksheet_range(&s)
             .map(|r| {
                 (2..r.height())
-                    .filter(|&ri| !cell_to_string(r.get((ri, 0))).is_empty())
+                    .filter(|&ri| !is_ignored_item_code(&cell_to_string(r.get((ri, 0)))))
                     .count()
             })
             .unwrap_or(0);
-        return (InputFileType::KiemKe, Some(s), None, cnt);
+        return DetectedFileMeta {
+            file_type: InputFileType::KiemKe,
+            selected_sheet: Some(s),
+            detected_date: None,
+            row_count: cnt,
+            voucher_code: None,
+            voucher_reason: None,
+            voucher_status: None,
+            extra_warning: None,
+        };
     }
 
     let first_sheet = match sheets.first() {
         Some(s) => s.clone(),
-        None => return (InputFileType::Unknown, None, None, 0),
+        None => return empty(InputFileType::Unknown, None),
     };
 
     if let Ok(r) = wb.worksheet_range(&first_sheet) {
@@ -357,36 +623,158 @@ fn detect_file_type_from_wb(
             .map(|c| norm_header(&cell_to_string(r.get((0, c)))))
             .collect::<Vec<_>>()
             .join(" ");
+        let title_r0_ascii = strip_vi_diacritics(&title_r0);
         let title_r1 = (0..r.width().min(10))
             .map(|c| norm_header(&cell_to_string(r.get((1, c)))))
             .collect::<Vec<_>>()
             .join(" ");
 
+        // 2b. Phiếu xuất huỷ / Loss Kitchen (XH...)
+        if title_r0_ascii.contains("phieu xuat huy") {
+            let meta = scan_voucher_metadata(&r);
+            let reason = meta.reason.clone().unwrap_or_default();
+            let header_row = find_kitchen_loss_header_row(&r).unwrap_or(10);
+            let code_col = find_header_col_ascii(&r, header_row, &["ma hang"]).unwrap_or(1);
+            let mut cnt = 0usize;
+            for ri in (header_row + 1)..r.height() {
+                if is_total_footer_label(&cell_to_string(r.get((ri, 0)))) {
+                    break;
+                }
+                if !is_ignored_item_code(&cell_to_string(r.get((ri, code_col)))) {
+                    cnt += 1;
+                }
+            }
+            let is_kitchen = is_kitchen_loss_reason(&reason);
+            let mut extra_warning = None;
+            if is_kitchen {
+                if let Some(ref st) = meta.status {
+                    let st_ascii = norm_ascii_header(st);
+                    if !st_ascii.is_empty()
+                        && !st_ascii.contains("hoan thanh")
+                        && !st_ascii.contains("completed")
+                    {
+                        extra_warning = Some(format!(
+                            "Phiếu {} đang ở trạng thái '{}'. Vui lòng kiểm tra trước khi chốt.",
+                            meta.voucher_code.as_deref().unwrap_or("XH"),
+                            st
+                        ));
+                    }
+                }
+                return DetectedFileMeta {
+                    file_type: InputFileType::KitchenLoss,
+                    selected_sheet: Some(first_sheet),
+                    detected_date: meta.primary_date.or(meta.fallback_date),
+                    row_count: cnt,
+                    voucher_code: meta.voucher_code,
+                    voucher_reason: meta.reason,
+                    voucher_status: meta.status,
+                    extra_warning,
+                };
+            }
+            let reason_disp = if reason.trim().is_empty() {
+                "không rõ lý do"
+            } else {
+                reason.trim()
+            };
+            extra_warning = Some(format!(
+                "Phiếu xuất huỷ {} có lý do '{}' (không phải hủy bếp / Loss Kitchen) nên chưa tự xếp vào ô Phiếu hủy bếp.",
+                meta.voucher_code.as_deref().unwrap_or(""),
+                reason_disp
+            ));
+            return DetectedFileMeta {
+                file_type: InputFileType::Unknown,
+                selected_sheet: Some(first_sheet),
+                detected_date: meta.primary_date.or(meta.fallback_date),
+                row_count: cnt,
+                voucher_code: meta.voucher_code,
+                voucher_reason: meta.reason,
+                voucher_status: meta.status,
+                extra_warning,
+            };
+        }
+
+        // 2c. Phiếu kiểm kê (KK... / kiem ke.xlsx)
+        if title_r0_ascii.contains("phieu kiem ke") {
+            let meta = scan_voucher_metadata(&r);
+            let header_row = find_kk_header_row(&r).unwrap_or(7);
+            let code_col = find_header_col_ascii(&r, header_row, &["ma", "ma hang"]).unwrap_or(3);
+            let mut cnt = 0usize;
+            for ri in (header_row + 1)..r.height() {
+                if is_total_footer_label(&cell_to_string(r.get((ri, 0)))) {
+                    break;
+                }
+                if !is_ignored_item_code(&cell_to_string(r.get((ri, code_col)))) {
+                    cnt += 1;
+                }
+            }
+            return DetectedFileMeta {
+                file_type: InputFileType::KiemKe,
+                selected_sheet: Some(first_sheet),
+                detected_date: meta.primary_date.or(meta.fallback_date),
+                row_count: cnt,
+                voucher_code: meta.voucher_code,
+                voucher_reason: None,
+                voucher_status: meta.status,
+                extra_warning: None,
+            };
+        }
+
         // Check Kiểm kê by row 2 header
         if title_r1.contains("item_id") && title_r1.contains("quantity") {
             let cnt = (2..r.height())
-                .filter(|&ri| !cell_to_string(r.get((ri, 0))).is_empty())
+                .filter(|&ri| !is_ignored_item_code(&cell_to_string(r.get((ri, 0)))))
                 .count();
-            return (InputFileType::KiemKe, Some(first_sheet), None, cnt);
+            return DetectedFileMeta {
+                file_type: InputFileType::KiemKe,
+                selected_sheet: Some(first_sheet),
+                detected_date: None,
+                row_count: cnt,
+                voucher_code: None,
+                voucher_reason: None,
+                voucher_status: None,
+                extra_warning: None,
+            };
         }
 
         // 3. Nhập kho / Xuất hủy
         if title_r0.contains("nhập kho") || title_r0.contains("nhap kho") {
             let date = parse_date_str(&title_r1, None).map(|d| d.format("%Y-%m-%d").to_string());
+            let code_col =
+                find_two_tier_col(&r, 2, 3, &["hàng hoá", "hàng hóa"], &["mã"]).unwrap_or(6);
             let cnt = (4..r.height())
-                .filter(|&ri| !cell_to_string(r.get((ri, 6))).is_empty())
+                .filter(|&ri| !is_ignored_item_code(&cell_to_string(r.get((ri, code_col)))))
                 .count();
-            return (InputFileType::NhapKho, Some(first_sheet), date, cnt);
+            return DetectedFileMeta {
+                file_type: InputFileType::NhapKho,
+                selected_sheet: Some(first_sheet),
+                detected_date: date,
+                row_count: cnt,
+                voucher_code: None,
+                voucher_reason: None,
+                voucher_status: None,
+                extra_warning: None,
+            };
         }
         if title_r0.contains("xuất kho") || title_r0.contains("xuat kho") {
             let date = parse_date_str(&title_r1, None).map(|d| d.format("%Y-%m-%d").to_string());
+            let code_col =
+                find_two_tier_col(&r, 2, 3, &["hàng hoá", "hàng hóa"], &["mã"]).unwrap_or(6);
             let cnt = (4..r.height())
-                .filter(|&ri| !cell_to_string(r.get((ri, 6))).is_empty())
+                .filter(|&ri| !is_ignored_item_code(&cell_to_string(r.get((ri, code_col)))))
                 .count();
-            return (InputFileType::XuatHuy, Some(first_sheet), date, cnt);
+            return DetectedFileMeta {
+                file_type: InputFileType::XuatHuy,
+                selected_sheet: Some(first_sheet),
+                detected_date: date,
+                row_count: cnt,
+                voucher_code: None,
+                voucher_reason: None,
+                voucher_status: None,
+                extra_warning: None,
+            };
         }
 
-        // 4. Sales POS accounting_general_item
+        // 4. Sales POS accounting_general_item (check Sheet 1 first)
         if title_r0.contains("báo cáo bán hàng")
             || (title_r1.contains("mã hàng") && title_r1.contains("giá bán"))
         {
@@ -395,22 +783,82 @@ fn detect_file_type_from_wb(
             let cnt = (2..r.height())
                 .filter(|&ri| {
                     let v = cell_to_string(r.get((ri, code_col)));
-                    !v.is_empty() && v != "-"
+                    !is_ignored_item_code(&v)
                 })
                 .count();
-            return (InputFileType::SalesPos, Some(first_sheet), date, cnt);
+            return DetectedFileMeta {
+                file_type: InputFileType::SalesPos,
+                selected_sheet: Some(first_sheet),
+                detected_date: date,
+                row_count: cnt,
+                voucher_code: None,
+                voucher_reason: None,
+                voucher_status: None,
+                extra_warning: None,
+            };
         }
     }
 
-    (InputFileType::Unknown, Some(first_sheet), None, 0)
+    // 5. Fallback for headerless Sales POS Sheet 1 (e.g. accounting_general_item--29_12_26.xlsx):
+    // scan secondary sheets (e.g. "Tất cả cửa hàng") to detect SalesPos and extract date,
+    // while keeping Sheet 1 selected and counting data rows starting from row 0 if headerless.
+    for other_sheet in sheets.iter().skip(1) {
+        if let Ok(other_r) = wb.worksheet_range(other_sheet) {
+            let o_r0 = (0..other_r.width().min(10))
+                .map(|c| norm_header(&cell_to_string(other_r.get((0, c)))))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let o_r1 = (0..other_r.width().min(12))
+                .map(|c| norm_header(&cell_to_string(other_r.get((1, c)))))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if o_r0.contains("báo cáo bán hàng")
+                || (o_r1.contains("mã hàng") && o_r1.contains("giá bán"))
+            {
+                let date =
+                    parse_date_str(&o_r0, None).map(|d| d.format("%Y-%m-%d").to_string());
+                let preferred_sheet = sheets
+                    .iter()
+                    .find(|s| !s.to_lowercase().contains("tất cả cửa hàng"))
+                    .cloned()
+                    .unwrap_or_else(|| other_sheet.clone());
+                let cnt = if let Ok(sr) = wb.worksheet_range(&preferred_sheet) {
+                    let hdr = (0..sr.height().min(6))
+                        .find(|&ri| find_header_col(&sr, ri, &["mã hàng"]).is_some());
+                    let (start_r, code_col) = match hdr {
+                        Some(h) => (h + 1, find_header_col(&sr, h, &["mã hàng"]).unwrap_or(0)),
+                        None => (0, 0),
+                    };
+                    (start_r..sr.height())
+                        .filter(|&ri| !is_ignored_item_code(&cell_to_string(sr.get((ri, code_col)))))
+                        .count()
+                } else {
+                    0
+                };
+                return DetectedFileMeta {
+                    file_type: InputFileType::SalesPos,
+                    selected_sheet: Some(preferred_sheet),
+                    detected_date: date,
+                    row_count: cnt,
+                    voucher_code: None,
+                    voucher_reason: None,
+                    voucher_status: None,
+                    extra_warning: None,
+                };
+            }
+        }
+    }
+
+    empty(InputFileType::Unknown, Some(first_sheet))
 }
 
 fn input_file_type_label_vi(t: InputFileType) -> &'static str {
     match t {
-        InputFileType::MasterWorkbook => "Master tổng tháng",
+        InputFileType::MasterWorkbook => "File tổng tháng",
         InputFileType::NhapKho => "Nhập kho",
-        InputFileType::SalesPos => "Bán hàng POS",
+        InputFileType::SalesPos => "Bán hàng",
         InputFileType::XuatHuy => "Xuất hủy / Xuất kho",
+        InputFileType::KitchenLoss => "Phiếu hủy bếp (XH)",
         InputFileType::KiemKe => "Kiểm kê cuối ngày",
         InputFileType::Unknown => "Chưa xác định",
     }
@@ -427,21 +875,22 @@ pub fn inspect_input_file(
         .unwrap_or("file.xlsx")
         .to_string();
     let sheets = wb.sheet_names().to_vec();
-    let (detected_file_type, selected_sheet, detected_date, row_count) =
-        detect_file_type_from_wb(&mut wb);
+    let detected = detect_file_type_from_wb(&mut wb);
 
     let type_mismatch = match expected_type {
-        Some(exp) => exp != detected_file_type && detected_file_type != InputFileType::Unknown,
+        Some(exp) => exp != detected.file_type && detected.file_type != InputFileType::Unknown,
         None => false,
     };
 
     let warning = if type_mismatch {
         Some(format!(
             "Loại file phát hiện ({}) khác với ô đã chọn ({}). Vui lòng kiểm tra lại.",
-            input_file_type_label_vi(detected_file_type),
+            input_file_type_label_vi(detected.file_type),
             input_file_type_label_vi(expected_type.unwrap())
         ))
-    } else if detected_file_type == InputFileType::Unknown {
+    } else if let Some(extra) = detected.extra_warning {
+        Some(extra)
+    } else if detected.file_type == InputFileType::Unknown {
         Some("Không tự nhận diện được loại file. Vui lòng chọn thủ công đúng ô báo cáo.".to_string())
     } else {
         None
@@ -450,14 +899,17 @@ pub fn inspect_input_file(
     Ok(FileInspectResult {
         path: path.to_string_lossy().to_string(),
         file_name,
-        detected_file_type,
+        detected_file_type: detected.file_type,
         expected_file_type: expected_type,
         type_mismatch,
         sheets,
-        selected_sheet,
-        detected_date,
-        row_count,
+        selected_sheet: detected.selected_sheet,
+        detected_date: detected.detected_date,
+        row_count: detected.row_count,
         warning,
+        voucher_code: detected.voucher_code,
+        voucher_reason: detected.voucher_reason,
+        voucher_status: detected.voucher_status,
     })
 }
 
@@ -607,7 +1059,7 @@ pub fn preview_master_workbook(
     }
 
     let master_item_count = (4..range.height())
-        .filter(|&ri| !cell_to_string(range.get((ri, 0))).is_empty())
+        .filter(|&ri| !is_ignored_item_code(&cell_to_string(range.get((ri, 0)))))
         .count();
 
     Ok(MasterWorkbookPreview {
@@ -646,7 +1098,7 @@ pub fn read_master_sheet(
     for r in 4..range.height() {
         let raw_code = cell_to_string(range.get((r, 0)));
         let item_id = normalize_code(&raw_code);
-        if item_id.is_empty() || item_id == "-" {
+        if is_ignored_item_code(&item_id) {
             continue;
         }
         let item_name = cell_to_string(range.get((r, 1)));
@@ -709,7 +1161,7 @@ pub fn read_nhap_file(
     let mut rows = Vec::new();
     for r in 4..range.height() {
         let code = normalize_code(&cell_to_string(range.get((r, code_col))));
-        if code.is_empty() || code == "-" {
+        if is_ignored_item_code(&code) {
             continue;
         }
         let item_name = cell_to_string(range.get((r, name_col)));
@@ -759,19 +1211,31 @@ pub fn read_sales_file(
             sheet: sheet.clone(),
         })?;
 
-    // Header-name PRIMARY resolution on Row 2 (index 1); fallback to Sheet 1 positions (Giá bán = K = 10)
-    let code_col = find_header_col(&range, 1, &["mã hàng"]).unwrap_or(0);
-    let name_col = find_header_col(&range, 1, &["tên hàng"]).unwrap_or(1);
-    let group_col = find_header_col(&range, 1, &["nhóm món"]).unwrap_or(2);
-    let cat_col = find_header_col(&range, 1, &["loại món"]).unwrap_or(3);
-    let unit_col = find_header_col(&range, 1, &["đơn vị tính"]).unwrap_or(4);
-    let qty_col = find_header_col(&range, 1, &["số lượng"]).unwrap_or(5);
-    let price_col = find_header_col(&range, 1, &["giá bán"]).unwrap_or(10);
+    // Header-name PRIMARY resolution by scanning rows 0..=5;
+    // falls back to headerless Sheet 1 positional layout (start at row 0, Giá bán = K = 10)
+    // for exports where staff deleted title/header rows (e.g. accounting_general_item--29_12_26.xlsx).
+    let header_row = (0..range.height().min(6))
+        .find(|&ri| find_header_col(&range, ri, &["mã hàng"]).is_some());
+
+    let (start_row, code_col, name_col, group_col, cat_col, unit_col, qty_col, price_col) =
+        match header_row {
+            Some(hr) => (
+                hr + 1,
+                find_header_col(&range, hr, &["mã hàng"]).unwrap_or(0),
+                find_header_col(&range, hr, &["tên hàng"]).unwrap_or(1),
+                find_header_col(&range, hr, &["nhóm món"]).unwrap_or(2),
+                find_header_col(&range, hr, &["loại món"]).unwrap_or(3),
+                find_header_col(&range, hr, &["đơn vị tính"]).unwrap_or(4),
+                find_header_col(&range, hr, &["số lượng"]).unwrap_or(5),
+                find_header_col(&range, hr, &["giá bán"]).unwrap_or(10),
+            ),
+            None => (0, 0, 1, 2, 3, 4, 5, 10),
+        };
 
     let mut rows = Vec::new();
-    for r in 2..range.height() {
+    for r in start_row..range.height() {
         let code = normalize_code(&cell_to_string(range.get((r, code_col))));
-        if code.is_empty() || code == "-" {
+        if is_ignored_item_code(&code) {
             continue;
         }
         let item_name = cell_to_string(range.get((r, name_col)));
@@ -819,9 +1283,9 @@ pub fn read_xuat_file(
             sheet: sheet.clone(),
         })?;
 
-    let prod_code_col = find_two_tier_col(&range, 2, 3, &["sản phẩm"], &["mã"]).unwrap_or(1);
-    let prod_name_col = find_two_tier_col(&range, 2, 3, &["sản phẩm"], &["tên"]).unwrap_or(2);
-    let prod_qty_col = find_header_col(&range, 2, &["số lượng sản phẩm"]).unwrap_or(5);
+    let prod_code_col = find_two_tier_col(&range, 2, 3, &["sản phẩm"], &["mã"]);
+    let prod_name_col = find_two_tier_col(&range, 2, 3, &["sản phẩm"], &["tên"]);
+    let prod_qty_col = find_header_col(&range, 2, &["số lượng sản phẩm"]);
 
     let code_col = find_two_tier_col(&range, 2, 3, &["hàng hoá", "hàng hóa"], &["mã"]).unwrap_or(6);
     let name_col = find_two_tier_col(&range, 2, 3, &["hàng hoá", "hàng hóa"], &["tên"]).unwrap_or(7);
@@ -838,7 +1302,7 @@ pub fn read_xuat_file(
 
     for r in 4..range.height() {
         let code = normalize_code(&cell_to_string(range.get((r, code_col))));
-        if code.is_empty() || code == "-" {
+        if is_ignored_item_code(&code) {
             continue;
         }
         let item_name = cell_to_string(range.get((r, name_col)));
@@ -855,17 +1319,23 @@ pub fn read_xuat_file(
             quantity,
         });
 
-        let pcode = normalize_code(&cell_to_string(range.get((r, prod_code_col))));
-        if !pcode.is_empty() && pcode != "-" {
-            let pname = cell_to_string(range.get((r, prod_name_col)));
-            let pqty = cell_to_f64(range.get((r, prod_qty_col)));
-            let entry = bom_map.entry(pcode.clone()).or_insert(BomProductRow {
-                product_code: pcode,
-                product_name: pname,
-                product_qty: pqty,
-            });
-            if pqty > entry.product_qty {
-                entry.product_qty = pqty;
+        // Only collect BOM product rows when the file actually has "Sản phẩm" columns
+        // (THEO_SAN_PHAM format, NOT THEO_HANG_HOA format).
+        if let (Some(pc_col), Some(pn_col), Some(pq_col)) =
+            (prod_code_col, prod_name_col, prod_qty_col)
+        {
+            let pcode = normalize_code(&cell_to_string(range.get((r, pc_col))));
+            if !pcode.is_empty() && pcode != "-" {
+                let pname = cell_to_string(range.get((r, pn_col)));
+                let pqty = cell_to_f64(range.get((r, pq_col)));
+                let entry = bom_map.entry(pcode.clone()).or_insert(BomProductRow {
+                    product_code: pcode,
+                    product_name: pname,
+                    product_qty: pqty,
+                });
+                if pqty > entry.product_qty {
+                    entry.product_qty = pqty;
+                }
             }
         }
     }
@@ -873,6 +1343,82 @@ pub fn read_xuat_file(
     Ok(XuatFileData {
         goods_rows,
         bom_product_rows: bom_map.into_values().collect(),
+    })
+}
+
+pub fn read_kitchen_loss_file(
+    path: &Path,
+    sheet_name: Option<&str>,
+) -> Result<KitchenLossVoucherData, ExcelReadError> {
+    let mut wb = open_xlsx_friendly(path)?;
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file.xlsx")
+        .to_string();
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("XH")
+        .to_string();
+    let sheets = wb.sheet_names().to_vec();
+    let sheet = sheet_name
+        .map(|s| s.to_string())
+        .or_else(|| sheets.first().cloned())
+        .ok_or_else(|| ExcelReadError::ParseError {
+            file_name: file_name.clone(),
+            detail: "Không có sheet".to_string(),
+        })?;
+    let range = wb
+        .worksheet_range(&sheet)
+        .map_err(|_| ExcelReadError::SheetNotFound {
+            file_name: file_name.clone(),
+            sheet: sheet.clone(),
+        })?;
+
+    let meta = scan_voucher_metadata(&range);
+    let voucher_code = meta.voucher_code.unwrap_or(stem);
+    let reason = meta.reason.unwrap_or_default();
+    let is_kitchen = is_kitchen_loss_reason(&reason);
+    let voucher_date = meta.primary_date.or(meta.fallback_date);
+
+    let header_row = find_kitchen_loss_header_row(&range).unwrap_or(10);
+    let code_col = find_header_col_ascii(&range, header_row, &["ma hang"]).unwrap_or(1);
+    let name_col = find_header_col_ascii(&range, header_row, &["ten hang"]).unwrap_or(2);
+    let unit_col =
+        find_header_col_ascii(&range, header_row, &["ma don vi tinh", "don vi tinh"]).unwrap_or(5);
+    let qty_col = find_header_col_ascii(&range, header_row, &["so luong"]).unwrap_or(7);
+
+    let mut rows = Vec::new();
+    for r in (header_row + 1)..range.height() {
+        if is_total_footer_label(&cell_to_string(range.get((r, 0)))) {
+            break;
+        }
+        let code = normalize_code(&cell_to_string(range.get((r, code_col))));
+        if is_ignored_item_code(&code) {
+            continue;
+        }
+        let item_name = cell_to_string(range.get((r, name_col)));
+        let u = cell_to_string(range.get((r, unit_col)));
+        let quantity = cell_to_f64(range.get((r, qty_col)));
+        rows.push(RawMovementRow {
+            item_id: code,
+            item_name,
+            group_code: None,
+            group_name: None,
+            unit_id: (!u.is_empty()).then_some(u.to_uppercase()),
+            quantity,
+        });
+    }
+
+    Ok(KitchenLossVoucherData {
+        file_name,
+        voucher_code,
+        voucher_date,
+        reason,
+        status: meta.status,
+        is_kitchen_loss_reason: is_kitchen,
+        rows,
     })
 }
 
@@ -902,6 +1448,50 @@ pub fn read_kiemke_file(
             sheet: sheet.clone(),
         })?;
 
+    // Check for second format: "Phiếu kiểm kê" (KK00004098 / KK00004108)
+    let title_r0 = (0..range.width().min(6))
+        .map(|c| norm_header(&cell_to_string(range.get((0, c)))))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let is_kk_voucher = strip_vi_diacritics(&title_r0).contains("phieu kiem ke");
+    let kk_header = if is_kk_voucher {
+        find_kk_header_row(&range).or(Some(7))
+    } else {
+        find_kk_header_row(&range)
+    };
+
+    if let Some(header_row) = kk_header {
+        // Exact-first match prevents "mã" from colliding with "Mã kho" / "Mã đơn vị tính"
+        let code_col = find_header_col_ascii(&range, header_row, &["ma", "ma hang"]).unwrap_or(3);
+        let name_col = find_header_col_ascii(&range, header_row, &["ten", "ten hang"]).unwrap_or(4);
+        let unit_col =
+            find_header_col_ascii(&range, header_row, &["ma don vi tinh", "don vi tinh"])
+                .unwrap_or(5);
+        // CRITICAL: read "Thực tế" (Col I = 8), NEVER "Hệ thống" (Col H = 7)
+        let qty_col = find_header_col_ascii(&range, header_row, &["thuc te"]).unwrap_or(8);
+
+        let mut rows = Vec::new();
+        for r in (header_row + 1)..range.height() {
+            if is_total_footer_label(&cell_to_string(range.get((r, 0)))) {
+                break;
+            }
+            let code = normalize_code(&cell_to_string(range.get((r, code_col))));
+            if is_ignored_item_code(&code) {
+                continue;
+            }
+            let item_name = cell_to_string(range.get((r, name_col)));
+            let u = cell_to_string(range.get((r, unit_col)));
+            let quantity = cell_to_f64(range.get((r, qty_col)));
+            rows.push(RawInventoryRow {
+                item_id: code,
+                item_name,
+                unit_id: (!u.is_empty()).then_some(u.to_uppercase()),
+                quantity,
+            });
+        }
+        return Ok(rows);
+    }
+
     let code_col = find_header_col(&range, 1, &["item_id"]).unwrap_or(0);
     let name_col = find_header_col(&range, 1, &["item_name"]).unwrap_or(1);
     let unit_col = find_header_col(&range, 1, &["unit_id"]).unwrap_or(2);
@@ -910,7 +1500,7 @@ pub fn read_kiemke_file(
     let mut rows = Vec::new();
     for r in 2..range.height() {
         let code = normalize_code(&cell_to_string(range.get((r, code_col))));
-        if code.is_empty() || code == "-" {
+        if is_ignored_item_code(&code) {
             continue;
         }
         let item_name = cell_to_string(range.get((r, name_col)));
@@ -944,23 +1534,35 @@ mod tests {
                 InputFileType::MasterWorkbook,
             ),
             (
-                ex.join("input/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
+                ex.join("input/28-12/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
                 InputFileType::NhapKho,
             ),
             (
-                ex.join("input/accounting_general_item--28_12_26.xlsx"),
+                ex.join("input/28-12/accounting_general_item--28_12_26.xlsx"),
                 InputFileType::SalesPos,
             ),
             (
-                ex.join("input/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
+                ex.join("input/28-12/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
                 InputFileType::XuatHuy,
             ),
             (
-                ex.join("input/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx"),
+                ex.join("input/28-12/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx"),
                 InputFileType::KiemKe,
+            ),
+            (
+                ex.join("input/23-12/kiem ke.xlsx"),
+                InputFileType::KiemKe,
+            ),
+            (
+                ex.join("input/23-12/XH00010287.xlsx"),
+                InputFileType::KitchenLoss,
             ),
         ];
         for (p, expected) in files {
+            if !p.exists() {
+                eprintln!("[CI skip] missing local fixture: {}", p.display());
+                return;
+            }
             let res = inspect_input_file(&p, None).unwrap();
             assert_eq!(
                 res.detected_file_type, expected,
@@ -973,7 +1575,11 @@ mod tests {
 
     #[test]
     fn test_sales_reader_header_resolution_sheet1_and_sheet2() {
-        let p = example_dir().join("input/accounting_general_item--28_12_26.xlsx");
+        let p = example_dir().join("input/28-12/accounting_general_item--28_12_26.xlsx");
+        if !p.exists() {
+            eprintln!("[CI skip] missing local fixture: {}", p.display());
+            return;
+        }
         let s1 = read_sales_file(&p, None).unwrap();
         let s2 = read_sales_file(&p, Some("Tất cả cửa hàng")).unwrap();
         assert_eq!(s1.len(), s2.len());
@@ -999,6 +1605,10 @@ mod tests {
     #[test]
     fn test_master_workbook_reads_row2_dates_and_ignores_trailing_col() {
         let p = example_dir().join("output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx");
+        if !p.exists() {
+            eprintln!("[CI skip] missing local fixture: {}", p.display());
+            return;
+        }
         let preview = preview_master_workbook(&p, Some("THÁNG 12")).unwrap();
         assert_eq!(preview.master_item_count, 142);
 
@@ -1028,7 +1638,11 @@ mod tests {
     #[test]
     fn test_xuat_reader_captures_bom_anomaly_vn102416() {
         let p = example_dir()
-            .join("input/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx");
+            .join("input/28-12/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx");
+        if !p.exists() {
+            eprintln!("[CI skip] missing local fixture: {}", p.display());
+            return;
+        }
         let data = read_xuat_file(&p, None).unwrap();
         let bom = data
             .bom_product_rows
@@ -1064,5 +1678,93 @@ mod tests {
         range.set_value((0, 0), Data::String("Số lượng sản phẩm".to_string()));
         range.set_value((0, 5), Data::String("Số lượng".to_string()));
         assert_eq!(find_header_col(&range, 0, &["số lượng"]), Some(5));
+    }
+
+    #[test]
+    fn test_parse_date_str_vietnamese_multibyte_at_byte_10_no_panic() {
+        let expected = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        assert_eq!(parse_date_str("tổng hợp nhập 28/12/2026", None), Some(expected));
+        assert_eq!(parse_date_str("chênh lệch ngày 28/12/2026", None), Some(expected));
+    }
+
+    #[test]
+    fn test_cell_to_f64_vietnamese_decimal_and_thousands() {
+        assert!((cell_to_f64(Some(&Data::String("0,5".to_string()))) - 0.5).abs() < 1e-9);
+        assert!((cell_to_f64(Some(&Data::String("1,5".to_string()))) - 1.5).abs() < 1e-9);
+        assert!((cell_to_f64(Some(&Data::String("48,000".to_string()))) - 48000.0).abs() < 1e-9);
+        assert!((cell_to_f64(Some(&Data::String("1,250.5".to_string()))) - 1250.5).abs() < 1e-9);
+        assert!((cell_to_f64(Some(&Data::String("1.250,5".to_string()))) - 1250.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_is_ignored_item_code_filters_totals() {
+        assert!(is_ignored_item_code(""));
+        assert!(is_ignored_item_code("-"));
+        assert!(is_ignored_item_code("Tổng cộng"));
+        assert!(is_ignored_item_code("TOTAL"));
+        assert!(!is_ignored_item_code("VN102476"));
+    }
+
+    #[test]
+    fn test_is_kitchen_loss_reason_positive_and_negative() {
+        assert!(is_kitchen_loss_reason("Loss Kitchen"));
+        assert!(is_kitchen_loss_reason("loss kitchen "));
+        assert!(is_kitchen_loss_reason("Hủy bếp"));
+        assert!(is_kitchen_loss_reason("Huỷ bếp ca sáng"));
+        assert!(is_kitchen_loss_reason("kitchen waste"));
+        assert!(!is_kitchen_loss_reason("Hết hạn sử dụng"));
+        assert!(!is_kitchen_loss_reason("Store Expiry"));
+        assert!(!is_kitchen_loss_reason(""));
+    }
+
+    #[test]
+    fn test_read_kitchen_loss_voucher_xh00010287() {
+        let p = example_dir().join("input/23-12/XH00010287.xlsx");
+        if !p.exists() {
+            eprintln!("[CI skip] missing local fixture: {}", p.display());
+            return;
+        }
+        let inspect = inspect_input_file(&p, None).unwrap();
+        assert_eq!(inspect.detected_file_type, InputFileType::KitchenLoss);
+        assert_eq!(inspect.voucher_code.as_deref(), Some("XH00010287"));
+        assert_eq!(inspect.voucher_reason.as_deref(), Some("Loss Kitchen"));
+        assert_eq!(inspect.detected_date.as_deref(), Some("2026-12-23"));
+        assert_eq!(inspect.row_count, 3);
+
+        let v = read_kitchen_loss_file(&p, None).unwrap();
+        assert_eq!(v.voucher_code, "XH00010287");
+        assert_eq!(v.voucher_date.as_deref(), Some("2026-12-23"));
+        assert!(v.is_kitchen_loss_reason);
+        assert_eq!(v.rows.len(), 3);
+        assert_eq!(v.rows[0].item_id, "VN102173");
+        assert_eq!(v.rows[0].quantity, 1.0);
+        assert_eq!(v.rows[1].item_id, "VN100026");
+        assert_eq!(v.rows[1].quantity, 1.0);
+        assert_eq!(v.rows[2].item_id, "VN101694");
+        assert_eq!(v.rows[2].quantity, 1.0);
+    }
+
+    #[test]
+    fn test_read_kiemke_kk_format_reads_thuc_te_col_i() {
+        let p = example_dir().join("input/23-12/kiem ke.xlsx");
+        if !p.exists() {
+            eprintln!("[CI skip] missing local fixture: {}", p.display());
+            return;
+        }
+        let inspect = inspect_input_file(&p, None).unwrap();
+        assert_eq!(inspect.detected_file_type, InputFileType::KiemKe);
+        assert_eq!(inspect.voucher_code.as_deref(), Some("KK00004098"));
+        assert_eq!(inspect.detected_date.as_deref(), Some("2026-12-23"));
+        assert_eq!(inspect.row_count, 88);
+
+        let rows = read_kiemke_file(&p, None).unwrap();
+        assert_eq!(rows.len(), 88);
+        let qty = |code: &str| rows.iter().find(|r| r.item_id == code).unwrap().quantity;
+        // Must read Thực tế (Col I), NOT Hệ thống (Col H)
+        assert_eq!(qty("VN102014"), 2.0);
+        assert_eq!(qty("VN102017"), 5.0);
+        assert_eq!(qty("VN102377"), 6.0);
+        assert_eq!(qty("VN102476"), 5.0);
+        assert!(!rows.iter().any(|r| r.item_id.to_uppercase().contains("TỔNG")));
     }
 }

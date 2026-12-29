@@ -25,6 +25,39 @@ export type EditableField =
 
 const DEFAULT_STORE_NAME = "PARIS BAGUETTE - Sky Garden";
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
+let draftSaveEpoch = 0;
+let masterPreviewSeq = 0;
+
+function isAutoMiskeyNote(note: string): boolean {
+  return note.startsWith("Nghi ngờ bán nhầm cặp ") || note.startsWith("Nghi ngờ bấm nhầm cặp ");
+}
+
+function pruneResolvedPairs(
+  rows: ReconciliationRow[],
+  notes: Record<string, DiscrepancyLogInput>,
+): Record<string, DiscrepancyLogInput> {
+  const diffByCode = new Map(rows.map((r) => [r.itemId, r.diff]));
+  const next = { ...notes };
+  for (const [itemId, entry] of Object.entries(next)) {
+    if (!entry.pairedItemId) continue;
+    const myDiff = diffByCode.get(itemId) ?? 0;
+    const otherDiff = diffByCode.get(entry.pairedItemId) ?? 0;
+    if (Math.abs(myDiff) < 1e-6 || Math.abs(otherDiff) < 1e-6) {
+      const cleanedNote = isAutoMiskeyNote(entry.note) ? "" : entry.note;
+      const cleanedReason =
+        isAutoMiskeyNote(entry.note) && entry.reasonType === "Bán nhầm mã"
+          ? "Chưa rõ lý do"
+          : entry.reasonType;
+      next[itemId] = {
+        ...entry,
+        pairedItemId: null,
+        note: cleanedNote,
+        reasonType: cleanedReason,
+      };
+    }
+  }
+  return next;
+}
 
 function round6(n: number): number {
   const r = Math.round(n * 1e6) / 1e6;
@@ -91,7 +124,7 @@ function computePairsClient(rows: ReconciliationRow[]): MiskeyPairSuggestion[] {
       score += sim * 30;
       if (samePrice) {
         score += 20;
-        hints.push("đồng giá POS");
+        hints.push("đồng giá bán");
       }
 
       allPairs.push({
@@ -216,6 +249,7 @@ interface ReconcileState {
   salesPath: string | null;
   salesSheetName: string | null;
   xuatPaths: string[];
+  kitchenLossPaths: string[];
   kiemkePath: string | null;
 
   inspectedFiles: Record<string, FileInspectResult>;
@@ -241,13 +275,16 @@ interface ReconcileState {
   setError: (err: string | null) => void;
 
   // Files & Master preview
-  ingestFiles: (paths: string[], explicitType?: FileInspectResult["detectedFileType"] | null) => Promise<void>;
+  ingestFiles: (paths: string[], explicitType?: FileInspectResult["detectedFileType"] | null) => Promise<boolean>;
   assignUnclassifiedFile: (path: string, targetType: FileInspectResult["detectedFileType"]) => Promise<void>;
   removeUnclassifiedFile: (path: string) => void;
   setMasterWorkbook: (path: string, sheetName?: string | null) => Promise<void>;
   setMasterSheet: (sheetName: string) => Promise<void>;
   setPrevBlockStartCol: (col: number) => void;
-  removeInputFile: (slot: "master" | "nhap" | "sales" | "xuat" | "kiemke", path?: string) => void;
+  removeInputFile: (
+    slot: "master" | "nhap" | "sales" | "xuat" | "kitchenLoss" | "kiemke",
+    path?: string,
+  ) => void;
   setSalesSheetName: (sheetName: string) => void;
 
   // Run & Drafts
@@ -255,6 +292,7 @@ interface ReconcileState {
   addMasterItemAndRerun: (item: NewMasterItemInput) => Promise<boolean>;
   saveDraftNow: () => Promise<void>;
   scheduleDraftSave: () => void;
+  cancelPendingDraftSave: () => void;
   loadLatestDraft: () => Promise<DraftPayload | null>;
   hydrateFromDraft: (draft: DraftPayload) => Promise<void>;
   clearDraftBanner: () => void;
@@ -265,7 +303,7 @@ interface ReconcileState {
   updateOverrideReason: (itemId: string, reason: string) => void;
   undoOverride: (itemId: string, field?: EditableField) => void;
   upsertDiscrepancyNote: (itemId: string, patch: Partial<DiscrepancyLogInput>) => void;
-  confirmMiskeyPair: (posItemId: string, negItemId: string, reasonHint?: string) => void;
+  confirmMiskeyPair: (posItemId: string, negItemId: string, reasonHint?: string) => boolean;
 
   // Step 3 Finalize
   setLastExportResult: (res: ExportResult | null) => void;
@@ -286,6 +324,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   salesPath: null,
   salesSheetName: null,
   xuatPaths: [],
+  kitchenLossPaths: [],
   kiemkePath: null,
 
   inspectedFiles: {},
@@ -316,7 +355,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   setError: (error) => set({ error }),
 
   ingestFiles: async (paths, explicitType = null) => {
-    if (paths.length === 0) return;
+    if (paths.length === 0) return false;
     set({ isLoading: true, error: null });
     try {
       const inspected = await api.inspectInputFiles(paths, explicitType);
@@ -327,6 +366,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       let nextSales = state.salesPath;
       let nextSalesSheet = state.salesSheetName;
       let nextXuat = [...state.xuatPaths];
+      let nextKitchenLoss = [...state.kitchenLossPaths];
       let nextKiemKe = state.kiemkePath;
       let nextUnclassified = [...state.unclassifiedFiles];
       let nextDate = state.reconcileDate;
@@ -357,6 +397,10 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
             if (!nextXuat.includes(info.path)) nextXuat.push(info.path);
             if (info.detectedDate) dateCandidates.push(info.detectedDate);
             break;
+          case "kitchenLoss":
+            if (!nextKitchenLoss.includes(info.path)) nextKitchenLoss.push(info.path);
+            if (info.detectedDate) dateCandidates.push(info.detectedDate);
+            break;
           case "kiemKe":
             nextKiemKe = info.path;
             if (info.detectedDate) dateCandidates.push(info.detectedDate);
@@ -367,9 +411,16 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         }
       }
 
-      // Auto-fill reconcileDate from detected daily files if user hasn't run yet
-      if (!state.result && dateCandidates.length > 0) {
-        nextDate = dateCandidates[0];
+      // Auto-fill reconcileDate from detected daily files, and clear stale Step 2 edits
+      // when importing files for a different day so old overrides never bleed into the new day.
+      let switchingDate = false;
+      if (dateCandidates.length > 0) {
+        if (!state.result) {
+          nextDate = dateCandidates[0];
+        } else if (state.result.reconcileDate !== dateCandidates[0]) {
+          nextDate = dateCandidates[0];
+          switchingDate = true;
+        }
       }
 
       set({
@@ -379,9 +430,19 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         salesPath: nextSales,
         salesSheetName: nextSalesSheet,
         xuatPaths: nextXuat,
+        kitchenLossPaths: nextKitchenLoss,
         kiemkePath: nextKiemKe,
         unclassifiedFiles: nextUnclassified,
         reconcileDate: nextDate,
+        ...(switchingDate
+          ? {
+              overrides: {},
+              discrepancyNotes: {},
+              addedMasterItems: [],
+              result: null,
+              lastExportResult: null,
+            }
+          : {}),
         isLoading: false,
       });
 
@@ -389,8 +450,10 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         await get().setMasterWorkbook(detectedMasterToLoad);
       }
       get().scheduleDraftSave();
+      return !get().error;
     } catch (err) {
       set({ error: extractErrorMessage(err), isLoading: false });
+      return false;
     }
   },
 
@@ -408,9 +471,11 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   },
 
   setMasterWorkbook: async (path, sheetName = null) => {
+    const seq = ++masterPreviewSeq;
     set({ isLoading: true, error: null });
     try {
       const preview = await api.previewMasterWorkbook(path, sheetName);
+      if (seq !== masterPreviewSeq) return;
       set({
         masterWorkbookPath: path,
         masterPreview: preview,
@@ -420,6 +485,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       });
       get().scheduleDraftSave();
     } catch (err) {
+      if (seq !== masterPreviewSeq) return;
       set({ error: extractErrorMessage(err), isLoading: false });
     }
   },
@@ -454,6 +520,11 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       if (slot === "xuat") {
         return { xuatPaths: s.xuatPaths.filter((p) => p !== path) };
       }
+      if (slot === "kitchenLoss") {
+        return {
+          kitchenLossPaths: s.kitchenLossPaths.filter((p) => p !== path),
+        };
+      }
       return { kiemkePath: null };
     });
     get().scheduleDraftSave();
@@ -478,6 +549,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         salesPath: s.salesPath,
         salesSheetName: s.salesSheetName,
         xuatPaths: s.xuatPaths,
+        kitchenLossPaths: s.kitchenLossPaths,
         kiemkePath: s.kiemkePath,
         overrides: s.overrides,
         addedMasterItems: s.addedMasterItems,
@@ -507,6 +579,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       clearTimeout(draftTimer);
       draftTimer = null;
     }
+    const epoch = draftSaveEpoch;
     set({ isSavingDraft: true });
     try {
       const payload: DraftPayload = {
@@ -520,6 +593,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         salesPath: s.salesPath,
         salesSheetName: s.salesSheetName,
         xuatPaths: s.xuatPaths,
+        kitchenLossPaths: s.kitchenLossPaths,
         kiemkePath: s.kiemkePath,
         overrides: s.overrides,
         discrepancyNotes: s.discrepancyNotes,
@@ -528,17 +602,31 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         updatedAt: new Date().toISOString(),
       };
       await api.saveDraft(payload);
+      if (epoch !== draftSaveEpoch) return;
       set({ isSavingDraft: false, draftSavedAt: payload.updatedAt ?? null });
     } catch {
+      if (epoch !== draftSaveEpoch) return;
       set({ isSavingDraft: false });
     }
   },
 
   scheduleDraftSave: () => {
     if (draftTimer) clearTimeout(draftTimer);
+    const epoch = draftSaveEpoch;
     draftTimer = setTimeout(() => {
+      draftTimer = null;
+      if (epoch !== draftSaveEpoch) return;
       void get().saveDraftNow();
     }, 800);
+  },
+
+  cancelPendingDraftSave: () => {
+    draftSaveEpoch += 1;
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    set({ isSavingDraft: false });
   },
 
   loadLatestDraft: async () => {
@@ -575,6 +663,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       salesPath: draft.salesPath ?? null,
       salesSheetName: draft.salesSheetName ?? null,
       xuatPaths: draft.xuatPaths ?? [],
+      kitchenLossPaths: draft.kitchenLossPaths ?? [],
       kiemkePath: draft.kiemkePath ?? null,
       overrides: draft.overrides ?? {},
       discrepancyNotes: draft.discrepancyNotes ?? {},
@@ -605,7 +694,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   clearDraftBanner: () => set({ hasDraftBanner: false }),
 
   resetSession: () => {
-    if (draftTimer) clearTimeout(draftTimer);
+    get().cancelPendingDraftSave();
     set({
       step: 1,
       reconcileDate: todayIsoDate(),
@@ -618,6 +707,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       salesPath: null,
       salesSheetName: null,
       xuatPaths: [],
+      kitchenLossPaths: [],
       kiemkePath: null,
       inspectedFiles: {},
       unclassifiedFiles: [],
@@ -635,7 +725,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
 
   applyOverride: (itemId, field, value) => {
     const s = get();
-    if (!Number.isFinite(value)) return;
+    if (!Number.isFinite(value) || value < 0) return;
     const nextOverrides: Record<string, OverrideInput> = {
       ...s.overrides,
       [itemId]: {
@@ -644,7 +734,14 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       },
     };
     const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
-    set({ overrides: nextOverrides, result: nextResult });
+    const nextNotes = nextResult
+      ? pruneResolvedPairs(nextResult.rows, s.discrepancyNotes)
+      : s.discrepancyNotes;
+    set({
+      overrides: nextOverrides,
+      result: nextResult,
+      discrepancyNotes: nextNotes,
+    });
     get().scheduleDraftSave();
   },
 
@@ -683,7 +780,14 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       }
     }
     const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
-    set({ overrides: nextOverrides, result: nextResult });
+    const nextNotes = nextResult
+      ? pruneResolvedPairs(nextResult.rows, s.discrepancyNotes)
+      : s.discrepancyNotes;
+    set({
+      overrides: nextOverrides,
+      result: nextResult,
+      discrepancyNotes: nextNotes,
+    });
     get().scheduleDraftSave();
   },
 
@@ -717,11 +821,47 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
     const s = get();
     const posRow = s.result?.rows.find((r) => r.itemId === posItemId);
     const negRow = s.result?.rows.find((r) => r.itemId === negItemId);
-    if (!posRow || !negRow) return;
+    if (!posRow || !negRow) return false;
+
+    const existingPos = s.discrepancyNotes[posItemId];
+    const existingNeg = s.discrepancyNotes[negItemId];
+    const alreadyPaired =
+      existingPos?.pairedItemId === negItemId &&
+      existingNeg?.pairedItemId === posItemId;
+
+    if (alreadyPaired) {
+      const clearSide = (
+        row: ReconciliationRow,
+        ex?: DiscrepancyLogInput,
+      ): DiscrepancyLogInput => ({
+        itemId: row.itemId,
+        itemName: row.itemName,
+        diffQty: row.diff,
+        reasonType:
+          ex && isAutoMiskeyNote(ex.note) && (ex.reasonType === "Bán nhầm mã" || ex.reasonType === "Bấm nhầm mã")
+            ? "Chưa rõ lý do"
+            : (ex?.reasonType ?? "Chưa rõ lý do"),
+        pairedItemId: null,
+        note: ex && isAutoMiskeyNote(ex.note) ? "" : (ex?.note ?? ""),
+        resolutionStatus: ex?.resolutionStatus ?? "chưa xử lý",
+      });
+      set({
+        discrepancyNotes: {
+          ...s.discrepancyNotes,
+          [posItemId]: clearSide(posRow, existingPos),
+          [negItemId]: clearSide(negRow, existingNeg),
+        },
+      });
+      get().scheduleDraftSave();
+      return false;
+    }
 
     const baseNote = reasonHint
-      ? `Nghi ngờ bấm nhầm cặp ${posItemId} ↔ ${negItemId} (${reasonHint})`
-      : `Nghi ngờ bấm nhầm cặp ${posItemId} ↔ ${negItemId}`;
+      ? `Nghi ngờ bán nhầm cặp ${posItemId} ↔ ${negItemId} (${reasonHint})`
+      : `Nghi ngờ bán nhầm cặp ${posItemId} ↔ ${negItemId}`;
+
+    const mergeNote = (ex?: DiscrepancyLogInput) =>
+      ex?.note?.trim() && !isAutoMiskeyNote(ex.note) ? ex.note : baseNote;
 
     set({
       discrepancyNotes: {
@@ -730,24 +870,30 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
           itemId: posItemId,
           itemName: posRow.itemName,
           diffQty: posRow.diff,
-          reasonType: "Bấm nhầm mã",
+          reasonType: "Bán nhầm mã",
           pairedItemId: negItemId,
-          note: baseNote,
-          resolutionStatus: "chưa xử lý",
+          note: mergeNote(existingPos),
+          resolutionStatus: existingPos?.resolutionStatus ?? "chưa xử lý",
         },
         [negItemId]: {
           itemId: negItemId,
           itemName: negRow.itemName,
           diffQty: negRow.diff,
-          reasonType: "Bấm nhầm mã",
+          reasonType: "Bán nhầm mã",
           pairedItemId: posItemId,
-          note: baseNote,
-          resolutionStatus: "chưa xử lý",
+          note: mergeNote(existingNeg),
+          resolutionStatus: existingNeg?.resolutionStatus ?? "chưa xử lý",
         },
       },
     });
     get().scheduleDraftSave();
+    return true;
   },
 
-  setLastExportResult: (lastExportResult) => set({ lastExportResult }),
+  setLastExportResult: (lastExportResult) => {
+    if (lastExportResult) {
+      get().cancelPendingDraftSave();
+    }
+    set({ lastExportResult });
+  },
 }));

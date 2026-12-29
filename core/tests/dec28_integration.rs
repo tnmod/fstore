@@ -47,6 +47,10 @@ fn build_dec27_fixture(src_done: &PathBuf, dst_dec27: &PathBuf) {
 fn test_dec28_full_reconciliation_parity_142_items() {
     let ex = example_dir();
     let done_path = ex.join("output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx");
+    if !done_path.exists() {
+        eprintln!("[CI skip] missing local fixture: {}", done_path.display());
+        return;
+    }
     let dec27_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/fixture_dec27.xlsx");
     build_dec27_fixture(&done_path, &dec27_fixture);
 
@@ -62,18 +66,18 @@ fn test_dec28_full_reconciliation_parity_142_items() {
     assert_eq!(master_sheet_rows.len(), 142);
 
     let nhap = read_nhap_file(
-        &ex.join("input/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
+        &ex.join("input/28-12/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
         None,
     )
     .unwrap();
-    let sales = read_sales_file(&ex.join("input/accounting_general_item--28_12_26.xlsx"), None)
+    let sales = read_sales_file(&ex.join("input/28-12/accounting_general_item--28_12_26.xlsx"), None)
         .unwrap();
     let xuat = read_xuat_file(
-        &ex.join("input/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
+        &ex.join("input/28-12/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx"),
         None,
     )
     .unwrap();
-    let kiemke = read_kiemke_file(&ex.join("input/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx"), None).unwrap();
+    let kiemke = read_kiemke_file(&ex.join("input/28-12/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx"), None).unwrap();
 
     let db = Database::open_in_memory().unwrap();
     let default_aliases = db.list_sku_aliases().unwrap();
@@ -98,6 +102,8 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         nhap: nhap.clone(),
         sales: sales.clone(),
         xuat: xuat.clone(),
+        kitchen_loss_vouchers: Vec::new(),
+        has_xuat_files: true,
         kiemke: kiemke.clone(),
         aliases: Vec::new(),
         exclusions: default_exclusions.clone(),
@@ -129,6 +135,8 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         nhap: nhap.clone(),
         sales: sales.clone(),
         xuat: xuat.clone(),
+        kitchen_loss_vouchers: Vec::new(),
+        has_xuat_files: true,
         kiemke: kiemke.clone(),
         aliases: default_aliases.clone(),
         exclusions: default_exclusions.clone(),
@@ -358,6 +366,10 @@ fn test_mode_a_allow_overwrite_source_preserves_external_links() {
     use std::io::Read;
 
     let done_path = example_dir().join("output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx");
+    if !done_path.exists() {
+        eprintln!("[CI skip] missing local fixture: {}", done_path.display());
+        return;
+    }
     let temp_wb =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/dec28_overwrite_source_test.xlsx");
     std::fs::copy(&done_path, &temp_wb).unwrap();
@@ -423,8 +435,12 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
         ExportMode, ExportOptions, FinalizeExportRequest, ReconciliationRequest, SourceMode,
     };
 
-    let inp = example_dir().join("input");
-    let src_output = inp.join("OUTPUT_PHIẾU CHÊNH LỆCH SP BÁN.xlsx");
+    let inp = example_dir().join("input/28-12");
+    let src_output = example_dir().join("input/29-12/PHIẾU CHÊNH LỆCH SP BÁN_truoc_29-12.xlsx");
+    if !inp.exists() || !src_output.exists() {
+        eprintln!("[CI skip] missing local fixture: {}", src_output.display());
+        return;
+    }
     let nhap_path = inp.join("BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx");
     let sales_path = inp.join("accounting_general_item--28_12_26.xlsx");
     let xuat_path = inp.join("BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx");
@@ -458,6 +474,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
             sales_path: Some(sales_path.to_string_lossy().to_string()),
             sales_sheet_name: None,
             xuat_paths: vec![xuat_path.to_string_lossy().to_string()],
+            kitchen_loss_paths: Vec::new(),
             kiemke_path: Some(kiemke_path.to_string_lossy().to_string()),
             overrides: HashMap::new(),
             added_master_items: Vec::new(),
@@ -619,6 +636,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
             sales_path: Some(sales_path.to_string_lossy().to_string()),
             sales_sheet_name: None,
             xuat_paths: vec![xuat_path.to_string_lossy().to_string()],
+            kitchen_loss_paths: Vec::new(),
             kiemke_path: Some(kiemke_path.to_string_lossy().to_string()),
             overrides,
             added_master_items: Vec::new(),

@@ -9,6 +9,7 @@ pub enum InputFileType {
     NhapKho,
     SalesPos,
     XuatHuy,
+    KitchenLoss,
     KiemKe,
     Unknown,
 }
@@ -26,6 +27,12 @@ pub struct FileInspectResult {
     pub detected_date: Option<String>, // YYYY-MM-DD
     pub row_count: usize,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub voucher_code: Option<String>,
+    #[serde(default)]
+    pub voucher_reason: Option<String>,
+    #[serde(default)]
+    pub voucher_status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,7 +88,15 @@ pub struct OverrideInput {
 pub struct AliasContribution {
     pub source_code: String,
     pub source_name: String,
-    pub source: String, // "NHAP" | "SALES" | "XUAT" | "KIEMKE"
+    pub source: String, // "NHAP" | "SALES" | "XUAT" | "KITCHEN_LOSS" | "KIEMKE"
+    pub quantity: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KitchenLossContribution {
+    pub voucher_code: String,
+    pub reason: String,
     pub quantity: f64,
 }
 
@@ -106,6 +121,8 @@ pub struct ReconciliationRequest {
     pub sales_path: Option<String>,
     pub sales_sheet_name: Option<String>,
     pub xuat_paths: Vec<String>,
+    #[serde(default)]
+    pub kitchen_loss_paths: Vec<String>,
     pub kiemke_path: Option<String>,
     pub overrides: HashMap<String, OverrideInput>,
     #[serde(default)]
@@ -130,6 +147,12 @@ pub struct ReconciliationRow {
     pub ban_final: f64,
     pub xuat_huy_raw: f64,
     pub xuat_huy_final: f64,
+    #[serde(default)]
+    pub xuat_huy_total_raw: f64,
+    #[serde(default)]
+    pub xuat_huy_kitchen_raw: f64,
+    #[serde(default)]
+    pub kitchen_loss_breakdown: Vec<KitchenLossContribution>,
     pub closing_raw: f64,
     pub closing_final: f64,
     pub diff: f64,
@@ -151,6 +174,9 @@ pub enum WarningKind {
     NameCodeMismatch,
     AliasSuggestion,
     NewProductSku,
+    MissingExportReportForKitchenLoss,
+    KitchenLossExceedsExport,
+    NonKitchenWasteVoucher,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -53,8 +53,11 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
 
   deleteMasterItem: async (itemId) => {
     await api.deleteMasterItem(itemId);
-    const masterItems = await api.listMasterItems(false);
-    set({ masterItems });
+    const [masterItems, aliases] = await Promise.all([
+      api.listMasterItems(false),
+      api.listSkuAliases(),
+    ]);
+    set({ masterItems, aliases });
   },
 
   syncMasterFromWorkbook: async (path, sheetName) => {

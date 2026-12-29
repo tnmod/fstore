@@ -38,6 +38,7 @@ export type InputFileType =
   | "nhapKho"
   | "salesPos"
   | "xuatHuy"
+  | "kitchenLoss"
   | "kiemKe"
   | "unknown";
 
@@ -52,6 +53,9 @@ export interface FileInspectResult {
   detectedDate?: string | null; // YYYY-MM-DD
   rowCount: number;
   warning?: string | null;
+  voucherCode?: string | null;
+  voucherReason?: string | null;
+  voucherStatus?: string | null;
 }
 
 export interface DayBlockInfo {
@@ -92,6 +96,12 @@ export interface AliasContribution {
   quantity: number;
 }
 
+export interface KitchenLossContribution {
+  voucherCode: string;
+  reason: string;
+  quantity: number;
+}
+
 export interface NewMasterItemInput {
   itemId: string;
   itemName: string;
@@ -109,6 +119,7 @@ export interface ReconciliationRequest {
   salesPath?: string | null;
   salesSheetName?: string | null;
   xuatPaths: string[];
+  kitchenLossPaths: string[];
   kiemkePath?: string | null;
   overrides: Record<string, OverrideInput>;
   addedMasterItems: NewMasterItemInput[];
@@ -130,6 +141,9 @@ export interface ReconciliationRow {
   banFinal: number;
   xuatHuyRaw: number;
   xuatHuyFinal: number;
+  xuatHuyTotalRaw: number;
+  xuatHuyKitchenRaw: number;
+  kitchenLossBreakdown: KitchenLossContribution[];
   closingRaw: number;
   closingFinal: number;
   diff: number;
@@ -148,7 +162,10 @@ export type WarningKind =
   | "DUPLICATE_INVENTORY_ROW"
   | "NAME_CODE_MISMATCH"
   | "ALIAS_SUGGESTION"
-  | "NEW_PRODUCT_SKU";
+  | "NEW_PRODUCT_SKU"
+  | "MISSING_EXPORT_REPORT_FOR_KITCHEN_LOSS"
+  | "KITCHEN_LOSS_EXCEEDS_EXPORT"
+  | "NON_KITCHEN_WASTE_VOUCHER";
 
 export interface ValidationWarning {
   id: string;
@@ -246,6 +263,7 @@ export interface DraftPayload {
   salesPath?: string | null;
   salesSheetName?: string | null;
   xuatPaths: string[];
+  kitchenLossPaths: string[];
   kiemkePath?: string | null;
   overrides: Record<string, OverrideInput>;
   discrepancyNotes: Record<string, DiscrepancyLogInput>;
