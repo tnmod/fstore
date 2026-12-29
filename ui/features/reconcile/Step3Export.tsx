@@ -22,6 +22,13 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   extractErrorMessage,
   formatDateVn,
   getFileName,
@@ -58,6 +65,10 @@ export function Step3Export() {
   const [customSourcePath, setCustomSourcePath] = useState<string>(
     masterWorkbookPath ?? "",
   );
+  const [customSourceSheets, setCustomSourceSheets] = useState<string[]>([]);
+  const [customSourceSheet, setCustomSourceSheet] = useState<string>(
+    masterSheetName ?? "",
+  );
   const [existingDatePolicy, setExistingDatePolicy] =
     useState<ExistingDatePolicy>("overwrite");
   const [writeNoteLech, setWriteNoteLech] = useState(true);
@@ -73,6 +84,10 @@ export function Step3Export() {
     exportMode === "modeAAppend"
       ? customSourcePath || masterWorkbookPath || ""
       : "";
+  const effectiveSourceSheet =
+    exportMode === "modeAAppend"
+      ? customSourceSheet || masterSheetName || null
+      : null;
 
   const discrepancyLogs: DiscrepancyLogInput[] = result.rows
     .filter((r) => Math.abs(r.diff) > 1e-6)
@@ -101,7 +116,23 @@ export function Step3Export() {
 
   const handlePickSourceWorkbook = async () => {
     const paths = await pickExcelFiles(false);
-    if (paths[0]) setCustomSourcePath(paths[0]);
+    if (!paths[0]) return;
+    setError(null);
+    setCustomSourcePath(paths[0]);
+    try {
+      const preview = await api.previewMasterWorkbook(paths[0], null);
+      setCustomSourceSheets(preview.sheets);
+      const month = Number(reconcileDate.split("-")[1]);
+      const matched = preview.sheets.find((s) => {
+        const up = s.trim().toUpperCase();
+        return up === `THÁNG ${month}` || up === `THANG ${month}`;
+      });
+      setCustomSourceSheet(matched ?? preview.selectedSheet);
+    } catch (err) {
+      setCustomSourceSheets([]);
+      setCustomSourceSheet("");
+      setError(extractErrorMessage(err));
+    }
   };
 
   const handleFinalize = async () => {
@@ -130,8 +161,7 @@ export function Step3Export() {
           outputPath: outputPath.trim(),
           sourceWorkbookPath:
             exportMode === "modeAAppend" ? effectiveSourcePath : null,
-          sourceSheetName:
-            exportMode === "modeAAppend" ? masterSheetName : null,
+          sourceSheetName: effectiveSourceSheet,
           existingDatePolicy,
           writeNoteLech,
           allowOverwriteSource,
@@ -308,10 +338,32 @@ export function Step3Export() {
                     Chọn
                   </Button>
                 </div>
-                {effectiveSourcePath ? (
+                {customSourceSheets.length > 0 ? (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground">
+                      Sheet tháng đích
+                    </label>
+                    <Select
+                      value={customSourceSheet}
+                      onValueChange={setCustomSourceSheet}
+                    >
+                      <SelectTrigger size="sm" className="w-full bg-white text-xs">
+                        <SelectValue placeholder="Chọn sheet tháng..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {customSourceSheets.map((s) => (
+                          <SelectItem key={s} value={s} className="text-xs">
+                            {s}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : effectiveSourcePath ? (
                   <p className="text-[11px] text-muted-foreground">
-                    Sheet ghi: <strong>{masterSheetName ?? "tự nhận diện"}</strong>{" "}
-                    · {getFileName(effectiveSourcePath)}
+                    Sheet ghi:{" "}
+                    <strong>{effectiveSourceSheet ?? "tự nhận diện"}</strong> ·{" "}
+                    {getFileName(effectiveSourcePath)}
                   </p>
                 ) : null}
               </div>

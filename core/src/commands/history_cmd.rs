@@ -66,6 +66,7 @@ pub fn reexport_session(
         store_name: detail.summary.store_name,
         reconcile_date: detail.summary.reconcile_date,
         prev_date_label: None,
+        write_note_lech: true,
         rows: detail.lines,
         discrepancy_logs: logs,
     })

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use tauri::State;
 
 use crate::commands::AppState;
@@ -242,13 +242,30 @@ pub fn finalize_and_export_service(
             let sheet = opts
                 .source_sheet_name
                 .as_deref()
-                .or(req.source_sheet_name.as_deref())
-                .ok_or_else(|| "Thiếu tên sheet tháng để xuất Chế độ A.".to_string())?;
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| req.source_sheet_name.as_deref().filter(|s| !s.trim().is_empty()))
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    let month = NaiveDate::parse_from_str(&req.reconcile_date, "%Y-%m-%d")
+                        .map(|d| d.month())
+                        .unwrap_or(1);
+                    let target_vn = format!("THÁNG {month}");
+                    let target_ascii = format!("THANG {month}");
+                    if let Ok(preview) = preview_master_workbook(Path::new(src), None) {
+                        if let Some(found) = preview.sheets.iter().find(|s| {
+                            let up = s.trim().to_uppercase();
+                            up == target_vn || up == target_ascii
+                        }) {
+                            return found.clone();
+                        }
+                    }
+                    target_vn
+                });
 
             export_mode_a_append(&ModeAExportRequest {
                 source_path: PathBuf::from(src),
                 output_path: PathBuf::from(&opts.output_path),
-                sheet_name: sheet.to_string(),
+                sheet_name: sheet,
                 reconcile_date: req.reconcile_date.clone(),
                 prev_date_label: opts.prev_date_label.clone(),
                 existing_date_policy: opts.existing_date_policy,
@@ -264,6 +281,7 @@ pub fn finalize_and_export_service(
             store_name: req.store_name.clone(),
             reconcile_date: req.reconcile_date.clone(),
             prev_date_label: opts.prev_date_label.clone(),
+            write_note_lech: opts.write_note_lech,
             rows: req.rows.clone(),
             discrepancy_logs: req.discrepancy_logs.clone(),
         })
@@ -424,6 +442,45 @@ mod tests {
         assert_eq!(db.count_sessions_for_date("2026-12-28", "FINALIZED").unwrap(), 1);
         assert_eq!(db.count_sessions_for_date("2026-12-28", "DRAFT").unwrap(), 0);
         assert_eq!(db.count_discrepancy_logs_for_date("2026-12-28").unwrap(), 1);
+        std::fs::remove_file(out).ok();
+    }
+
+    #[test]
+    fn test_finalize_sqlite_mode_persists_new_v3_master_item() {
+        let db = Database::open_in_memory().unwrap();
+        let out = std::env::temp_dir().join("fstore_test_cmd_sqlite_new_v3.xlsx");
+        let mut new_row = dummy_row("VN102477", "MINI MATCHA ROLL CAKE", 0.0);
+        new_row.is_new_master_item = true;
+        let mut old_row = dummy_row("VN100001", "OLD ITEM NOT MARKED NEW", 0.0);
+        old_row.is_new_master_item = false;
+
+        finalize_and_export_service(
+            &db,
+            FinalizeExportRequest {
+                reconcile_date: "2026-12-29".to_string(),
+                store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+                source_mode: SourceMode::Sqlite,
+                source_workbook_path: None,
+                source_sheet_name: None,
+                rows: vec![old_row, new_row],
+                discrepancy_logs: Vec::new(),
+                export_options: ExportOptions {
+                    mode: ExportMode::ModeBClean,
+                    output_path: out.to_string_lossy().to_string(),
+                    source_workbook_path: None,
+                    source_sheet_name: None,
+                    existing_date_policy: ExistingDatePolicy::Overwrite,
+                    write_note_lech: false,
+                    allow_overwrite_source: false,
+                    prev_date_label: None,
+                },
+            },
+        )
+        .unwrap();
+
+        let masters = db.list_master_items(true).unwrap();
+        assert!(masters.iter().any(|m| m.item_id == "VN102477"));
+        assert!(!masters.iter().any(|m| m.item_id == "VN100001"));
         std::fs::remove_file(out).ok();
     }
 }

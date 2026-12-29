@@ -445,7 +445,7 @@ impl Database {
                 ],
             )?;
 
-            if sync_master_items {
+            if sync_master_items || line.is_new_master_item {
                 let m = MasterItem {
                     id: None,
                     item_id: line.item_id.clone(),

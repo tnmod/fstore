@@ -397,6 +397,17 @@ fn detect_file_type_from_wb(
     (InputFileType::Unknown, Some(first_sheet), None, 0)
 }
 
+fn input_file_type_label_vi(t: InputFileType) -> &'static str {
+    match t {
+        InputFileType::MasterWorkbook => "Master tổng tháng",
+        InputFileType::NhapKho => "Nhập kho",
+        InputFileType::SalesPos => "Bán hàng POS",
+        InputFileType::XuatHuy => "Xuất hủy / Xuất kho",
+        InputFileType::KiemKe => "Kiểm kê cuối ngày",
+        InputFileType::Unknown => "Chưa xác định",
+    }
+}
+
 pub fn inspect_input_file(
     path: &Path,
     expected_type: Option<InputFileType>,
@@ -418,9 +429,9 @@ pub fn inspect_input_file(
 
     let warning = if type_mismatch {
         Some(format!(
-            "Loại file phát hiện ({:?}) khác với ô đã chọn ({:?}). Vui lòng kiểm tra lại.",
-            detected_file_type,
-            expected_type.unwrap()
+            "Loại file phát hiện ({}) khác với ô đã chọn ({}). Vui lòng kiểm tra lại.",
+            input_file_type_label_vi(detected_file_type),
+            input_file_type_label_vi(expected_type.unwrap())
         ))
     } else if detected_file_type == InputFileType::Unknown {
         Some("Không tự nhận diện được loại file. Vui lòng chọn thủ công đúng ô báo cáo.".to_string())

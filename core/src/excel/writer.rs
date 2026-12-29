@@ -62,8 +62,29 @@ pub struct ModeBExportRequest {
     pub store_name: String,
     pub reconcile_date: String, // YYYY-MM-DD
     pub prev_date_label: Option<String>,
+    pub write_note_lech: bool,
     pub rows: Vec<ReconciliationRow>,
     pub discrepancy_logs: Vec<DiscrepancyLogInput>,
+}
+
+fn map_umya_write_error(path: &Path, err: impl std::fmt::Display) -> ExcelWriteError {
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output.xlsx")
+        .to_string();
+    let msg = err.to_string();
+    let low = msg.to_lowercase();
+    if low.contains("os error 32")
+        || low.contains("permission denied")
+        || low.contains("sharing violation")
+    {
+        return ExcelWriteError::FileLocked { file_name };
+    }
+    ExcelWriteError::WriteFailed {
+        file_name,
+        detail: msg,
+    }
 }
 
 fn map_write_io_error(path: &Path, err: &std::io::Error) -> ExcelWriteError {
@@ -571,6 +592,11 @@ pub fn export_mode_a_append(req: &ModeAExportRequest) -> Result<ExportResult, Ex
             return Err(map_write_io_error(&req.output_path, &err));
         }
     }
+    if req.output_path.exists() {
+        if let Err(err) = std::fs::OpenOptions::new().write(true).open(&req.output_path) {
+            return Err(map_write_io_error(&req.output_path, &err));
+        }
+    }
 
     let mut book = umya_spreadsheet::reader::xlsx::read(&req.source_path)
         .map_err(|e| ExcelWriteError::ReadFailed(e.to_string()))?;
@@ -670,20 +696,24 @@ pub fn export_mode_a_append(req: &ModeAExportRequest) -> Result<ExportResult, Ex
         0
     };
 
-    umya_spreadsheet::writer::xlsx::write(&book, &req.output_path).map_err(|e| {
-        ExcelWriteError::WriteFailed {
-            file_name: req
-                .output_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("output.xlsx")
-                .to_string(),
-            detail: e.to_string(),
-        }
-    })?;
+    // Write umya output to a staging file so `req.source_path` stays completely untouched
+    // even when `allow_overwrite_source == true` and `source_path == output_path`.
+    let stage_path = req.output_path.with_extension("fstore_stage.xlsx");
+    if let Err(e) = umya_spreadsheet::writer::xlsx::write(&book, &stage_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(map_umya_write_error(&req.output_path, e));
+    }
 
     // MANDATORY: preserve xl/externalLinks/* omitted by umya-spreadsheet on round-trip
-    preserve_external_links(&req.source_path, &req.output_path)?;
+    if let Err(e) = preserve_external_links(&req.source_path, &stage_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(e);
+    }
+
+    if let Err(e) = std::fs::rename(&stage_path, &req.output_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(map_write_io_error(&req.output_path, &e));
+    }
 
     Ok(ExportResult {
         session_id: None,
@@ -707,6 +737,11 @@ pub fn export_mode_b_clean(req: &ModeBExportRequest) -> Result<ExportResult, Exc
 
     if let Some(parent) = req.output_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| map_write_io_error(&req.output_path, &e))?;
+    }
+    if req.output_path.exists() {
+        if let Err(err) = std::fs::OpenOptions::new().write(true).open(&req.output_path) {
+            return Err(map_write_io_error(&req.output_path, &err));
+        }
     }
 
     let mut book = umya_spreadsheet::new_file();
@@ -744,20 +779,14 @@ pub fn export_mode_b_clean(req: &ModeBExportRequest) -> Result<ExportResult, Exc
         }
     }
 
-    let note_rows_written =
-        write_note_lech_flat(&mut book, "NOTE LỆCH", rec_date, &req.rows, &req.discrepancy_logs);
+    let note_rows_written = if req.write_note_lech {
+        write_note_lech_flat(&mut book, "NOTE LỆCH", rec_date, &req.rows, &req.discrepancy_logs)
+    } else {
+        0
+    };
 
-    umya_spreadsheet::writer::xlsx::write(&book, &req.output_path).map_err(|e| {
-        ExcelWriteError::WriteFailed {
-            file_name: req
-                .output_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("output.xlsx")
-                .to_string(),
-            detail: e.to_string(),
-        }
-    })?;
+    umya_spreadsheet::writer::xlsx::write(&book, &req.output_path)
+        .map_err(|e| map_umya_write_error(&req.output_path, e))?;
 
     Ok(ExportResult {
         session_id: None,

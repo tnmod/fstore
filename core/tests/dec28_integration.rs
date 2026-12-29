@@ -312,10 +312,71 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
         reconcile_date: "2026-12-28".to_string(),
         prev_date_label: Some("2026-12-27".to_string()),
-        rows: core_final.rows,
+        write_note_lech: true,
+        rows: core_final.rows.clone(),
         discrepancy_logs: Vec::new(),
     })
     .unwrap();
     assert_eq!(res_b.written_col_range, "D:I");
     assert!(out_b.exists());
+}
+
+#[test]
+fn test_mode_a_allow_overwrite_source_preserves_external_links() {
+    use std::io::Read;
+
+    let done_path = example_dir().join("output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx");
+    let temp_wb =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/dec28_overwrite_source_test.xlsx");
+    std::fs::copy(&done_path, &temp_wb).unwrap();
+
+    let preview = preview_master_workbook(&temp_wb, Some("THÁNG 12")).unwrap();
+    let last_block = preview.day_blocks.last().unwrap();
+    let rows_raw = read_master_sheet(&temp_wb, "THÁNG 12", last_block.start_col).unwrap();
+    let core = run_reconcile_core(&ReconcileInputs {
+        master_rows: rows_raw
+            .into_iter()
+            .map(|m| MasterInputRow {
+                item_id: m.item_id,
+                item_name: m.item_name,
+                unit_id: m.unit_id,
+                product_group: None,
+                prev_stock: m.prev_stock,
+                excel_row_index: Some(m.excel_row_index),
+                is_new_master_item: false,
+            })
+            .collect(),
+        ..Default::default()
+    });
+
+    export_mode_a_append(&ModeAExportRequest {
+        source_path: temp_wb.clone(),
+        output_path: temp_wb.clone(),
+        sheet_name: "THÁNG 12".to_string(),
+        reconcile_date: "2026-12-28".to_string(),
+        prev_date_label: Some("2026-12-27".to_string()),
+        existing_date_policy: ExistingDatePolicy::Overwrite,
+        write_note_lech: false,
+        allow_overwrite_source: true,
+        rows: core.rows,
+        discrepancy_logs: Vec::new(),
+    })
+    .unwrap();
+
+    let f = std::fs::File::open(&temp_wb).unwrap();
+    let mut z = zip::ZipArchive::new(f).unwrap();
+    assert!(
+        z.by_name("xl/externalLinks/externalLink1.xml").is_ok(),
+        "xl/externalLinks/externalLink1.xml must remain intact after allow_overwrite_source=true"
+    );
+    let mut wb_xml = String::new();
+    z.by_name("xl/workbook.xml")
+        .unwrap()
+        .read_to_string(&mut wb_xml)
+        .unwrap();
+    assert!(
+        wb_xml.contains("<externalReferences>"),
+        "<externalReferences> must remain intact in xl/workbook.xml after allow_overwrite_source=true"
+    );
+    let _ = std::fs::remove_file(&temp_wb);
 }

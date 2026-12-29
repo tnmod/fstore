@@ -525,6 +525,16 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   },
 
   hydrateFromDraft: async (draft) => {
+    const hydratedResult = draft.result
+      ? {
+          ...draft.result,
+          pairSuggestions:
+            draft.result.pairSuggestions && draft.result.pairSuggestions.length > 0
+              ? draft.result.pairSuggestions
+              : computePairsClient(draft.result.rows),
+        }
+      : null;
+
     set({
       reconcileDate: draft.reconcileDate,
       storeName: draft.storeName || DEFAULT_STORE_NAME,
@@ -540,8 +550,8 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       overrides: draft.overrides ?? {},
       discrepancyNotes: draft.discrepancyNotes ?? {},
       addedMasterItems: draft.addedMasterItems ?? [],
-      result: draft.result ?? null,
-      step: draft.result ? 2 : 1,
+      result: hydratedResult,
+      step: hydratedResult ? 2 : 1,
       hasDraftBanner: false,
       lastExportResult: null,
       error: null,

@@ -382,23 +382,33 @@ pub fn run_reconcile_core(inputs: &ReconcileInputs) -> ReconcileCoreOutput {
         if let Some(ov) = inputs.overrides.get(&code) {
             if let Some(v) = ov.prev_stock {
                 prev_final = v;
-                overridden_fields.push("prevStock".to_string());
+                if (v - prev_raw).abs() > 1e-6 {
+                    overridden_fields.push("prevStock".to_string());
+                }
             }
             if let Some(v) = ov.nhap {
                 nhap_final = v;
-                overridden_fields.push("nhap".to_string());
+                if (v - nhap_raw).abs() > 1e-6 {
+                    overridden_fields.push("nhap".to_string());
+                }
             }
             if let Some(v) = ov.ban {
                 ban_final = v;
-                overridden_fields.push("ban".to_string());
+                if (v - ban_raw).abs() > 1e-6 {
+                    overridden_fields.push("ban".to_string());
+                }
             }
             if let Some(v) = ov.xuat_huy {
                 xuat_final = v;
-                overridden_fields.push("xuatHuy".to_string());
+                if (v - xuat_raw).abs() > 1e-6 {
+                    overridden_fields.push("xuatHuy".to_string());
+                }
             }
             if let Some(v) = ov.closing_stock {
                 closing_final = v;
-                overridden_fields.push("closingStock".to_string());
+                if (v - closing_raw).abs() > 1e-6 {
+                    overridden_fields.push("closingStock".to_string());
+                }
             }
             override_reason = ov.reason.clone();
         }

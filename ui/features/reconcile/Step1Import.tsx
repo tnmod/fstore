@@ -402,6 +402,12 @@ export function Step1Import() {
                     </Badge>
                   </div>
 
+                  {inspectedFiles[masterWorkbookPath]?.warning ? (
+                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                      {inspectedFiles[masterWorkbookPath].warning}
+                    </div>
+                  ) : null}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-muted-foreground">
@@ -443,8 +449,8 @@ export function Step1Import() {
                                 key={blk.startCol}
                                 value={String(blk.startCol)}
                               >
+                                {blk.isDuplicateDate ? "⚠️ " : ""}
                                 {blk.label}
-                                {blk.isDuplicateDate ? " ⚠️ (trùng ngày)" : ""}
                               </SelectItem>
                             ))}
                         </SelectContent>
@@ -556,6 +562,11 @@ export function Step1Import() {
                           </Badge>
                         ) : null}
                       </div>
+                      {meta?.warning ? (
+                        <div className="text-[11px] text-amber-800 mt-0.5">
+                          {meta.warning}
+                        </div>
+                      ) : null}
                     </div>
                     <Button
                       variant="ghost"
@@ -627,6 +638,11 @@ export function Step1Import() {
                         </Badge>
                       ) : null}
                     </div>
+                    {salesMeta?.warning ? (
+                      <div className="text-[11px] text-amber-800 mt-0.5">
+                        {salesMeta.warning}
+                      </div>
+                    ) : null}
                   </div>
                   <Button
                     variant="ghost"
@@ -724,6 +740,11 @@ export function Step1Import() {
                           </Badge>
                         ) : null}
                       </div>
+                      {meta?.warning ? (
+                        <div className="text-[11px] text-amber-800 mt-0.5">
+                          {meta.warning}
+                        </div>
+                      ) : null}
                     </div>
                     <Button
                       variant="ghost"
@@ -795,6 +816,11 @@ export function Step1Import() {
                       </Badge>
                     ) : null}
                   </div>
+                  {inspectedFiles[kiemkePath]?.warning ? (
+                    <div className="text-[11px] text-amber-800 mt-0.5">
+                      {inspectedFiles[kiemkePath].warning}
+                    </div>
+                  ) : null}
                 </div>
                 <Button
                   variant="ghost"
