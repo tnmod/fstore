@@ -167,12 +167,12 @@ export function SessionDetailDrawer({
                 >
                   <TableCell
                     translate="no"
-                    className="font-mono text-xs font-medium"
+                    className="font-mono text-xs font-medium select-text"
                   >
                     {r.itemId}
                   </TableCell>
                   <TableCell
-                    className="text-xs max-w-52 truncate"
+                    className="text-xs max-w-52 truncate select-text"
                     title={r.itemName}
                   >
                     {r.itemName}

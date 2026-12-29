@@ -341,7 +341,9 @@ export function ReconcileTable({
                     )}
                   >
                     <div className="flex items-center gap-1.5">
-                      <span translate="no">{row.itemId}</span>
+                      <span translate="no" className="select-text">
+                        {row.itemId}
+                      </span>
                       {row.isNewMasterItem ? (
                         <span className="inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 text-[9px] font-sans font-medium text-foreground leading-none">
                           Mới
@@ -358,7 +360,7 @@ export function ReconcileTable({
                   >
                     <div className="flex items-center justify-between gap-1.5 min-w-0">
                       <span
-                        className="truncate text-foreground"
+                        className="truncate text-foreground select-text"
                         title={row.itemName}
                       >
                         {row.itemName}

@@ -120,7 +120,7 @@ export function DiscrepancyTab() {
                       <div className="flex items-center justify-between gap-2">
                         <span
                           translate="no"
-                          className="font-mono font-semibold text-foreground"
+                          className="font-mono font-semibold text-foreground select-text"
                         >
                           {p.posItemId}
                         </span>
@@ -129,7 +129,7 @@ export function DiscrepancyTab() {
                         </span>
                       </div>
                       <div
-                        className="text-[11px] text-muted-foreground truncate mt-1"
+                        className="text-[11px] text-muted-foreground truncate mt-1 select-text"
                         title={p.posItemName}
                       >
                         {p.posItemName}
@@ -146,7 +146,7 @@ export function DiscrepancyTab() {
                       <div className="flex items-center justify-between gap-2">
                         <span
                           translate="no"
-                          className="font-mono font-semibold text-foreground"
+                          className="font-mono font-semibold text-foreground select-text"
                         >
                           {p.negItemId}
                         </span>
@@ -155,7 +155,7 @@ export function DiscrepancyTab() {
                         </span>
                       </div>
                       <div
-                        className="text-[11px] text-muted-foreground truncate mt-1"
+                        className="text-[11px] text-muted-foreground truncate mt-1 select-text"
                         title={p.negItemName}
                       >
                         {p.negItemName}
@@ -244,12 +244,12 @@ export function DiscrepancyTab() {
                 <TableRow key={row.itemId}>
                   <TableCell
                     translate="no"
-                    className="font-mono text-xs font-medium"
+                    className="font-mono text-xs font-medium select-text"
                   >
                     {row.itemId}
                   </TableCell>
                   <TableCell
-                    className="text-xs max-w-56 truncate"
+                    className="text-xs max-w-56 truncate select-text"
                     title={row.itemName}
                   >
                     {row.itemName}

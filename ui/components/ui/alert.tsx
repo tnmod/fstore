@@ -61,7 +61,7 @@ function AlertDescription({
     <div
       data-slot="alert-description"
       className={cn(
-        "text-muted-foreground col-start-2 text-xs leading-relaxed [&_p]:leading-relaxed",
+        "text-muted-foreground col-start-2 text-xs leading-relaxed select-text [&_p]:leading-relaxed",
         className,
       )}
       {...props}

@@ -251,11 +251,11 @@ export function MasterListTab() {
                   </TableCell>
                   <TableCell
                     translate="no"
-                    className="font-mono text-xs font-medium"
+                    className="font-mono text-xs font-medium select-text"
                   >
                     {m.itemId}
                   </TableCell>
-                  <TableCell className="text-xs">{m.itemName}</TableCell>
+                  <TableCell className="text-xs select-text">{m.itemName}</TableCell>
                   <TableCell className="text-center text-[11px] text-muted-foreground">
                     {m.unitId}
                   </TableCell>

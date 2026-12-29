@@ -205,6 +205,32 @@
     }
   }
 
+  html,
+  body {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  [contenteditable=""] {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  button,
+  [role="button"],
+  [data-slot="button"],
+  a,
+  select,
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"] {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";

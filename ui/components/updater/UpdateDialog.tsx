@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowDownToLine,
+  Check,
   ChevronDown,
   ChevronUp,
   Download,
@@ -138,8 +139,11 @@ export function UpdateDialog() {
                   Phiên bản ứng dụng
                 </DialogTitle>
                 <DialogDescription className="text-xs font-mono tabular-nums mt-0.5">
-                  Đang dùng v{currentVersion}
-                  {latestVersion ? ` · Mới nhất v${latestVersion}` : ""}
+                  {!hasUpdate && latestVersion && currentVersion === latestVersion
+                    ? `Phiên bản hiện tại v${currentVersion} · Đã là bản mới nhất`
+                    : hasUpdate && latestVersion
+                      ? `Đang dùng v${currentVersion} · Có bản mới v${latestVersion}`
+                      : `Đang dùng v${currentVersion}`}
                 </DialogDescription>
               </div>
             </div>
@@ -285,14 +289,6 @@ export function UpdateDialog() {
                             Mới nhất
                           </Badge>
                         ) : null}
-                        {item.isCurrent ? (
-                          <Badge
-                            variant="outline"
-                            className="h-4 px-1.5 text-[10px] font-medium"
-                          >
-                            Đang dùng
-                          </Badge>
-                        ) : null}
                         {formattedDate ? (
                           <span className="text-[11px] text-muted-foreground tabular-nums">
                             {formattedDate}
@@ -325,12 +321,14 @@ export function UpdateDialog() {
                     {/* Exact required action labels */}
                     <div className="shrink-0 pt-0.5">
                       {item.action === "current" ? (
-                        <Badge
-                          variant="secondary"
-                          className="font-normal text-[11px] px-2 h-7"
-                        >
+                        <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 text-foreground text-[11px] font-medium px-2.5 h-7">
+                          <Check
+                            strokeWidth={2}
+                            aria-hidden="true"
+                            className="size-3 text-emerald-600 dark:text-emerald-400"
+                          />
                           Đang dùng
-                        </Badge>
+                        </span>
                       ) : item.action === "update" ? (
                         <Button
                           type="button"
@@ -414,7 +412,7 @@ export function UpdateDialog() {
 
                   {/* Expandable Release Notes */}
                   {isExpanded ? (
-                    <div className="border-t border-border px-3 py-2 bg-muted/20 text-[11px] text-foreground whitespace-pre-wrap leading-relaxed">
+                    <div className="border-t border-border px-3 py-2 bg-muted/20 text-[11px] text-foreground whitespace-pre-wrap leading-relaxed select-text">
                       {hasNotes
                         ? item.body.trim()
                         : "Cải thiện hiệu năng và sửa một số lỗi nhỏ."}

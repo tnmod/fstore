@@ -214,7 +214,7 @@ export function AliasMappingTab() {
             ) : (
               aliases.map((a) => (
                 <TableRow key={a.sourceCode}>
-                  <TableCell className="text-xs font-mono">
+                  <TableCell className="text-xs font-mono select-text">
                     <div className="flex items-center gap-1.5 font-medium">
                       <span translate="no">{a.sourceCode}</span>
                       <ArrowRight
@@ -227,7 +227,7 @@ export function AliasMappingTab() {
                       </span>
                     </div>
                   </TableCell>
-                  <TableCell className="text-xs">
+                  <TableCell className="text-xs select-text">
                     {a.sourceNameHint ?? "—"}
                   </TableCell>
                   <TableCell>

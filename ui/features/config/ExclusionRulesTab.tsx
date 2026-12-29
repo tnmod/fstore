@@ -184,7 +184,7 @@ export function ExclusionRulesTab() {
                 </TableCell>
                 <TableCell
                   translate="no"
-                  className="font-mono text-xs font-medium"
+                  className="font-mono text-xs font-medium select-text"
                 >
                   {r.pattern}
                 </TableCell>

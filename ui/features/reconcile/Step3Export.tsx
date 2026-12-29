@@ -273,7 +273,7 @@ export function Step3Export() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
               <div>
                 <strong>File đã lưu:</strong>{" "}
-                <span className="font-mono break-all">
+                <span className="font-mono break-all select-text">
                   {lastExportResult.outputPath}
                 </span>
               </div>

@@ -231,19 +231,19 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                       </Badge>
                       <span
                         translate="no"
-                        className="font-mono text-xs font-semibold"
+                        className="font-mono text-xs font-semibold select-text"
                       >
                         {w.itemId}
                       </span>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground select-text">
                         {w.itemName}
                       </span>
                     </div>
                     <p
                       className={
                         isError
-                          ? "text-xs text-[var(--diff-missing-fg)]"
-                          : "text-xs text-[var(--diff-surplus-fg)]"
+                          ? "text-xs text-[var(--diff-missing-fg)] select-text"
+                          : "text-xs text-[var(--diff-surplus-fg)] select-text"
                       }
                     >
                       {w.message}
@@ -312,11 +312,11 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                     </Badge>
                     <span
                       translate="no"
-                      className="font-mono text-xs font-semibold"
+                      className="font-mono text-xs font-semibold select-text"
                     >
                       {w.itemId}
                     </span>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs text-muted-foreground select-text">
                       {w.itemName}
                     </span>
                     <Badge variant="outline" className="text-[10px]">
@@ -328,7 +328,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                       </Badge>
                     ) : null}
                   </div>
-                  <p className="text-xs text-[var(--diff-missing-fg)]">
+                  <p className="text-xs text-[var(--diff-missing-fg)] select-text">
                     {w.message}
                   </p>
                 </div>
@@ -378,7 +378,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                   <div className="flex items-center gap-2">
                     <span
                       translate="no"
-                      className="font-mono text-xs font-semibold"
+                      className="font-mono text-xs font-semibold select-text"
                     >
                       {w.itemId}
                     </span>
@@ -408,7 +408,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                     <div className="text-[10px] text-muted-foreground font-medium">
                       Tên trong danh mục
                     </div>
-                    <div className="font-medium mt-0.5">
+                    <div className="font-medium mt-0.5 select-text">
                       {w.masterName ?? "—"}
                     </div>
                   </div>
@@ -416,7 +416,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                     <div className="text-[10px] text-[var(--diff-surplus-fg)] font-medium">
                       Tên trong file {sourceShortLabel(w.source)}
                     </div>
-                    <div className="font-medium text-foreground mt-0.5">
+                    <div className="font-medium text-foreground mt-0.5 select-text">
                       {w.fileNameValue ?? w.itemName}
                     </div>
                   </div>
@@ -454,19 +454,27 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
               >
                 <div className="space-y-0.5 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap text-xs">
-                    <span translate="no" className="font-mono font-semibold">
+                    <span
+                      translate="no"
+                      className="font-mono font-semibold select-text"
+                    >
                       {w.itemId}
                     </span>
-                    <span className="text-muted-foreground">{w.itemName}</span>
+                    <span className="text-muted-foreground select-text">
+                      {w.itemName}
+                    </span>
                     <ArrowRight
                       strokeWidth={1.75}
                       aria-hidden="true"
                       className="size-3.5 text-muted-foreground"
                     />
-                    <span translate="no" className="font-mono font-semibold">
+                    <span
+                      translate="no"
+                      className="font-mono font-semibold select-text"
+                    >
                       {w.suggestedMasterCode}
                     </span>
-                    <span className="font-medium text-foreground">
+                    <span className="font-medium text-foreground select-text">
                       {w.suggestedMasterName}
                     </span>
                   </div>
@@ -544,11 +552,13 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span
                       translate="no"
-                      className="font-mono text-xs font-semibold"
+                      className="font-mono text-xs font-semibold select-text"
                     >
                       {w.itemId}
                     </span>
-                    <span className="text-xs font-medium">{w.itemName}</span>
+                    <span className="text-xs font-medium select-text">
+                      {w.itemName}
+                    </span>
                     <Badge variant="outline" className="text-[10px]">
                       {sourceShortLabel(w.source)}
                     </Badge>
