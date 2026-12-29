@@ -36,7 +36,7 @@
 ## File Structure
 
 ### Rust Core (`core/`)
-- `core/Cargo.toml` — Dependencies (`calamine`, `umya-spreadsheet`, `rusqlite`, `chrono`, `thiserror`, `tauri-plugin-dialog`)
+- `core/Cargo.toml` — Dependencies (`calamine = "0.41"`, `umya-spreadsheet = "3"`, `zip = "8"`, `rusqlite`, `chrono`, `thiserror`, `tauri-plugin-dialog`)
 - `core/capabilities/default.json` — Thêm quyền `dialog:default`
 - `core/src/lib.rs` — Bootstrap SQLite, `AppState`, đăng ký plugins & toàn bộ IPC commands
 - `core/src/db/schema.sql` — DDL 6 bảng + 2 partial unique index + seed dữ liệu mặc định
@@ -71,31 +71,11 @@
 - Consumes: File mẫu thực tế `example/output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx` (và bản gốc lưu trước khi tô màu nếu cần đối chiếu).
 - Produces: Kết quả kiểm chứng Go/No-Go cho `umya-spreadsheet` (nếu FAIL → kích hoạt Plan B1/B2 trước khi tiếp tục Task 6).
 
-- [ ] **Step 1: Thêm `umya-spreadsheet` và `calamine` vào `core/Cargo.toml` để chạy PoC**
-
-Thêm vào `[dependencies]` của `core/Cargo.toml`: `umya-spreadsheet = "2"` và `calamine = "0.26"`.
-
-- [ ] **Step 2: Viết integration test `core/tests/milestone0_poc.rs`**
-
-Test `poc_umya_roundtrip_on_real_done_workbook` thực hiện:
-1. Mở file `_DONE` thực bằng `umya_spreadsheet::reader::xlsx::read`.
-2. Trên sheet `THÁNG 12`: xác định cột cuối của block ngày `28/12` (`FV:GA`), chèn 1 dòng Master mới ở cuối (`row 147`: `VN999999`, `POC TEST CAKE`, `CAI`) và chèn 1 block 6 cột mới cho `29/12/2026` (header dòng 1 merge 6 cột, dòng 2 cột 1 = `28-Dec`, merge 5 cột = `29-Dec`, dòng 3–4 tiêu đề chuẩn, ghi số tĩnh cột 1–5 và công thức `=<C1>5+<C2>5-<C3>5-<C4>5-<C5>5` ở cột 6, tô `#F4B084` cho 1 ô sửa tay và `#FF0000`/`#FFFF00` cho 2 ô lệch).
-3. Trên sheet `NOTE LỆCH THÁNG 12`: tìm dòng trống đầu tiên trong phạm vi `A:E` (không đụng `H:I`), ghi 1 hàng phẳng 5 cột (`29/12/2026`, `POC TEST CAKE`, `1`, `PoC test`, `chưa xử lý`).
-4. Lưu ra file tạm `core/target/milestone0_poc_out.xlsx`.
-5. Đọc lại bằng `calamine`: assert đủ toàn bộ sheet cũ (`NOTE LỆCH THÁNG 11`, `HỦY BÁNH BẾP THÁNG 11`, `THÁNG 11`, `THÁNG 12`, `Sheet2`, `NOTE LỆCH THÁNG 12`, `HỦY BÁNH BẾP T12`), assert công thức và giá trị block mới + `NOTE LỆCH` + số lượng merge cell trên `THÁNG 12` không bị giảm.
-
-- [ ] **Step 3: Chạy `cargo test --test milestone0_poc -- --nocapture`**
-
-Run (trong `core/`): `cargo test --test milestone0_poc -- --nocapture`
-Expected: PASS, in ra đường dẫn `core/target/milestone0_poc_out.xlsx` cùng thống kê sheet/merge/formula.
-
-- [ ] **Step 4: Kiểm chứng mở thực tế bằng Microsoft Excel COM trên Windows (không cảnh báo Repair)**
-
-Chạy PowerShell mở `core/target/milestone0_poc_out.xlsx` bằng `Excel.Application` với `DisplayAlerts = $false`, kiểm tra `Workbook.Worksheets.Count`, đọc giá trị đã tính của công thức chênh lệch mới trên `THÁNG 12`, kiểm tra không phát sinh exception/repair, rồi đóng sạch process Excel.
-
-- [ ] **Step 5: Chốt quyết định PoC & Commit**
-
-Nếu cả `calamine` + Microsoft Excel đều PASS sạch → commit `core/Cargo.toml` và `core/tests/milestone0_poc.rs` với message `"test(core): pass milestone 0 umya-spreadsheet round-trip PoC"`. Nếu phát hiện lỗi repair → dừng lại báo cáo và chuyển sang Plan B1 (`zip` + `quick-xml`).
+- [x] **Step 1: Thêm `umya-spreadsheet = "3"`, `calamine = "0.41"`, và `zip = "8"` vào `core/Cargo.toml` để chạy PoC** *(Đã hoàn thành — `calamine 0.26` xung đột với `zip 2.6`, bản `calamine 0.41` + `umya-spreadsheet 3.1.1` biên dịch sạch)*
+- [x] **Step 2: Viết integration test `core/tests/milestone0_poc.rs`** *(Đã bao gồm helper `preserve_external_links` dùng `zip` để giữ nguyên `xl/externalLinks/*` + `<externalReferences>` mà `umya-spreadsheet` bỏ sót khi round-trip)*
+- [x] **Step 3: Chạy `cargo test --test milestone0_poc -- --nocapture`** *(PASSED trên cả 2 bản `_DONE` gốc `GA` và bản có cột phụ `GB`)*
+- [x] **Step 4: Kiểm chứng mở thực tế bằng Microsoft Excel COM (`xlNormalLoad`)** *(PASSED 100% ZERO REPAIR trên cả 2 bản: giữ nguyên 62 merge cells, công thức `=GB5+GC5-GD5-GE5-GF5`, màu `#F4B084`/`#FF0000`/`#FFFF00`, `Sheet2` external `VLOOKUP`, `NOTE LỆCH` phẳng `A:E` không đụng `H:I`, dịch cột phụ `GB` → `GH` nguyên vẹn)*
+- [x] **Step 5: Chốt quyết định PoC (GO với `umya-spreadsheet 3` + `preserve_external_links`) & Commit**
 
 ---
 
@@ -302,7 +282,7 @@ Tests bắt buộc (tạo fixture `27/12` sạch từ `_DONE` bằng cách cắt
 - [ ] **Step 3: Cài đặt `core/src/excel/writer.rs`**
 
 Đảm bảo:
-- Chế độ A luôn copy file gốc sang `output_path` (báo lỗi tiếng Việt rõ nếu `output_path` đang bị mở khóa — *Review Focus #1*).
+- Chế độ A luôn copy file gốc sang `output_path` (báo lỗi tiếng Việt rõ nếu `output_path` đang bị mở khóa — *Review Focus #1*), và **bắt buộc gọi `preserve_external_links(src_path, output_path)`** (dùng `zip`, xử lý mọi thứ tự attribute trong `workbook.xml.rels`) sau `umya_spreadsheet::writer::xlsx::write` để bảo toàn `xl/externalLinks/*` trên `Sheet2` không bị Excel báo Repair (kết luận từ Milestone 0).
 - Nếu `reconcile_date` đã có trên sheet tháng: tuân thủ cờ `on_existing_date` (`Overwrite` | `AppendNew`).
 - Nếu sheet `THÁNG <MM>` chưa tồn tại (Phase 1.0): trả về lỗi nghiệp vụ rõ ràng hướng dẫn nhân bản sheet trong Excel hoặc chọn xuất Chế độ B.
 - Khi ghi mới các mã V3 vừa thêm vào Master: chèn dòng mới ở cuối Master trước khi ghi dữ liệu block ngày.
