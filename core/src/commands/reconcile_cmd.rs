@@ -1,0 +1,429 @@
+use std::path::{Path, PathBuf};
+
+use chrono::NaiveDate;
+use tauri::State;
+
+use crate::commands::AppState;
+use crate::db::Database;
+use crate::engine::{
+    normalize_code, run_reconcile_core, run_validations, MasterInputRow, ReconcileInputs,
+};
+use crate::excel::{
+    export_mode_a_append, export_mode_b_clean, preview_master_workbook, read_kiemke_file,
+    read_master_sheet, read_nhap_file, read_sales_file, read_xuat_file, ModeAExportRequest,
+    ModeBExportRequest, XuatFileData,
+};
+use crate::models::{
+    DraftPayload, ExportMode, ExportResult, FinalizeExportRequest, ReconciliationRequest,
+    ReconciliationResult, ReconciliationSummary, SourceMode,
+};
+
+pub fn run_reconciliation_service(
+    db: &Database,
+    req: ReconciliationRequest,
+) -> Result<ReconciliationResult, String> {
+    let aliases = db.list_sku_aliases().map_err(|e| e.to_string())?;
+    let exclusions = db.list_exclusion_rules(true).map_err(|e| e.to_string())?;
+    let db_master = db.list_master_items(false).map_err(|e| e.to_string())?;
+    let db_group_map: std::collections::HashMap<String, String> = db_master
+        .iter()
+        .map(|m| (normalize_code(&m.item_id), m.product_group.clone()))
+        .collect();
+
+    let mut prev_source_date: Option<String> = None;
+    let mut date_gap_warning: Option<String> = None;
+
+    let mut master_rows: Vec<MasterInputRow> = match req.source_mode {
+        SourceMode::Excel => {
+            let wb_path = req
+                .master_workbook_path
+                .as_deref()
+                .ok_or_else(|| "Vui lòng chọn file Excel tổng tháng.".to_string())?;
+            let preview =
+                preview_master_workbook(Path::new(wb_path), req.master_sheet_name.as_deref())
+                    .map_err(|e| e.to_string())?;
+            let sheet = req
+                .master_sheet_name
+                .as_deref()
+                .unwrap_or(&preview.selected_sheet);
+            let prev_col = req
+                .prev_block_start_col
+                .or(preview.default_prev_block_col)
+                .ok_or_else(|| {
+                    "Không tìm thấy block ngày nguồn nào trong sheet tháng đã chọn.".to_string()
+                })?;
+
+            if let Some(blk) = preview.day_blocks.iter().find(|b| b.start_col == prev_col) {
+                prev_source_date = blk.date.clone();
+            }
+
+            let sheet_rows = read_master_sheet(Path::new(wb_path), sheet, prev_col)
+                .map_err(|e| e.to_string())?;
+            sheet_rows
+                .into_iter()
+                .map(|r| {
+                    let grp = db_group_map.get(&r.item_id).cloned();
+                    MasterInputRow {
+                        item_id: r.item_id,
+                        item_name: r.item_name,
+                        unit_id: r.unit_id,
+                        product_group: grp,
+                        prev_stock: r.prev_stock,
+                        excel_row_index: Some(r.excel_row_index),
+                        is_new_master_item: false,
+                    }
+                })
+                .collect()
+        }
+        SourceMode::Sqlite => {
+            let active_master = db.list_master_items(true).map_err(|e| e.to_string())?;
+            if active_master.is_empty() {
+                return Err(
+                    "Danh mục Master trong SQLite đang trống. Hãy chọn Chế độ Excel (hoặc import đồng bộ Master trước)."
+                        .to_string(),
+                );
+            }
+            let prev_session = db
+                .get_latest_finalized_before(&req.reconcile_date)
+                .map_err(|e| e.to_string())?;
+            let mut prev_stock_map = std::collections::HashMap::new();
+            if let Some(prev) = prev_session {
+                let pdate = prev.summary.reconcile_date.clone();
+                prev_source_date = Some(pdate.clone());
+                if let (Ok(rec_d), Ok(prev_d)) = (
+                    NaiveDate::parse_from_str(&req.reconcile_date, "%Y-%m-%d"),
+                    NaiveDate::parse_from_str(&pdate, "%Y-%m-%d"),
+                ) {
+                    let gap = (rec_d - prev_d).num_days();
+                    if gap > 1 {
+                        date_gap_warning = Some(format!(
+                            "Phiên chốt gần nhất là ngày {} (cách {} ngày so với {}). Tồn trước đang lấy từ phiên đó — vui lòng kiểm tra kỹ.",
+                            prev_d.format("%d/%m/%Y"),
+                            gap,
+                            rec_d.format("%d/%m/%Y")
+                        ));
+                    }
+                }
+                for l in prev.lines {
+                    prev_stock_map.insert(normalize_code(&l.item_id), l.closing_final);
+                }
+            }
+            active_master
+                .into_iter()
+                .map(|m| {
+                    let code = normalize_code(&m.item_id);
+                    let prev_stock = *prev_stock_map.get(&code).unwrap_or(&0.0);
+                    MasterInputRow {
+                        item_id: code,
+                        item_name: m.item_name,
+                        unit_id: m.unit_id,
+                        product_group: Some(m.product_group),
+                        prev_stock,
+                        excel_row_index: None,
+                        is_new_master_item: false,
+                    }
+                })
+                .collect()
+        }
+    };
+
+    // Append any new Master items added during Step 2 (V3 resolution)
+    let existing_codes: std::collections::HashSet<String> =
+        master_rows.iter().map(|m| m.item_id.clone()).collect();
+    for item in &req.added_master_items {
+        let code = normalize_code(&item.item_id);
+        if !code.is_empty() && !existing_codes.contains(&code) {
+            master_rows.push(MasterInputRow {
+                item_id: code,
+                item_name: item.item_name.trim().to_string(),
+                unit_id: if item.unit_id.trim().is_empty() {
+                    "CAI".to_string()
+                } else {
+                    item.unit_id.trim().to_uppercase()
+                },
+                product_group: item.product_group.clone(),
+                prev_stock: 0.0,
+                excel_row_index: None,
+                is_new_master_item: true,
+            });
+        }
+    }
+
+    // Read all 4 daily input sources (supporting multiple Nhập / Xuất files)
+    let mut nhap = Vec::new();
+    for p in &req.nhap_paths {
+        let rows = read_nhap_file(Path::new(p), None).map_err(|e| e.to_string())?;
+        nhap.extend(rows);
+    }
+
+    let sales = match req.sales_path.as_deref() {
+        Some(p) if !p.trim().is_empty() => {
+            read_sales_file(Path::new(p), req.sales_sheet_name.as_deref())
+                .map_err(|e| e.to_string())?
+        }
+        _ => Vec::new(),
+    };
+
+    let mut xuat = XuatFileData::default();
+    for p in &req.xuat_paths {
+        let data = read_xuat_file(Path::new(p), None).map_err(|e| e.to_string())?;
+        xuat.goods_rows.extend(data.goods_rows);
+        xuat.bom_product_rows.extend(data.bom_product_rows);
+    }
+
+    let kiemke = match req.kiemke_path.as_deref() {
+        Some(p) if !p.trim().is_empty() => {
+            read_kiemke_file(Path::new(p), None).map_err(|e| e.to_string())?
+        }
+        _ => Vec::new(),
+    };
+
+    let inputs = ReconcileInputs {
+        master_rows,
+        nhap,
+        sales,
+        xuat,
+        kiemke,
+        aliases,
+        exclusions,
+        overrides: req.overrides,
+    };
+
+    let core = run_reconcile_core(&inputs);
+    let val = run_validations(&inputs, &core);
+
+    let total_items = core.rows.len();
+    let matched_count = core.rows.iter().filter(|r| r.diff.abs() < 1e-6).count();
+    let missing_count = core.rows.iter().filter(|r| r.diff > 1e-6).count();
+    let surplus_count = core.rows.iter().filter(|r| r.diff < -1e-6).count();
+    let discrepancy_count = missing_count + surplus_count;
+    let overridden_count = core
+        .rows
+        .iter()
+        .filter(|r| !r.overridden_fields.is_empty())
+        .count();
+
+    let summary = ReconciliationSummary {
+        total_items,
+        matched_count,
+        discrepancy_count,
+        missing_count,
+        surplus_count,
+        overridden_count,
+        warning_count: val.warnings.len(),
+        excluded_count: core.excluded_items.len(),
+        prev_source_date,
+        date_gap_warning,
+    };
+
+    Ok(ReconciliationResult {
+        reconcile_date: req.reconcile_date,
+        source_mode: req.source_mode,
+        rows: core.rows,
+        summary,
+        warnings: val.warnings,
+        pair_suggestions: val.pair_suggestions,
+        excluded_items: core.excluded_items,
+    })
+}
+
+pub fn finalize_and_export_service(
+    db: &Database,
+    req: FinalizeExportRequest,
+) -> Result<ExportResult, String> {
+    let opts = &req.export_options;
+    let mut export_res = match opts.mode {
+        ExportMode::ModeAAppend => {
+            let src = opts
+                .source_workbook_path
+                .as_deref()
+                .or(req.source_workbook_path.as_deref())
+                .ok_or_else(|| "Thiếu đường dẫn file Excel gốc để xuất Chế độ A.".to_string())?;
+            let sheet = opts
+                .source_sheet_name
+                .as_deref()
+                .or(req.source_sheet_name.as_deref())
+                .ok_or_else(|| "Thiếu tên sheet tháng để xuất Chế độ A.".to_string())?;
+
+            export_mode_a_append(&ModeAExportRequest {
+                source_path: PathBuf::from(src),
+                output_path: PathBuf::from(&opts.output_path),
+                sheet_name: sheet.to_string(),
+                reconcile_date: req.reconcile_date.clone(),
+                prev_date_label: opts.prev_date_label.clone(),
+                existing_date_policy: opts.existing_date_policy,
+                write_note_lech: opts.write_note_lech,
+                allow_overwrite_source: opts.allow_overwrite_source,
+                rows: req.rows.clone(),
+                discrepancy_logs: req.discrepancy_logs.clone(),
+            })
+            .map_err(|e| e.to_string())?
+        }
+        ExportMode::ModeBClean => export_mode_b_clean(&ModeBExportRequest {
+            output_path: PathBuf::from(&opts.output_path),
+            store_name: req.store_name.clone(),
+            reconcile_date: req.reconcile_date.clone(),
+            prev_date_label: opts.prev_date_label.clone(),
+            rows: req.rows.clone(),
+            discrepancy_logs: req.discrepancy_logs.clone(),
+        })
+        .map_err(|e| e.to_string())?,
+    };
+
+    // Sync Master List from Mode A into SQLite automatically when finalizing
+    let sync_master = req.source_mode == SourceMode::Excel;
+    let session_id = db
+        .finalize_session_atomic(
+            &req.reconcile_date,
+            &req.store_name,
+            req.source_mode,
+            req.source_workbook_path.as_deref(),
+            req.source_sheet_name.as_deref(),
+            Some(&export_res.output_path),
+            &req.rows,
+            &req.discrepancy_logs,
+            sync_master,
+        )
+        .map_err(|e| e.to_string())?;
+
+    export_res.session_id = Some(session_id);
+    Ok(export_res)
+}
+
+#[tauri::command]
+pub fn run_reconciliation(
+    state: State<'_, AppState>,
+    req: ReconciliationRequest,
+) -> Result<ReconciliationResult, String> {
+    run_reconciliation_service(&state.db, req)
+}
+
+#[tauri::command]
+pub fn save_draft(state: State<'_, AppState>, draft: DraftPayload) -> Result<(), String> {
+    state
+        .db
+        .save_draft_session(&draft)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn load_latest_draft(state: State<'_, AppState>) -> Result<Option<DraftPayload>, String> {
+    state.db.load_latest_draft().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn finalize_and_export(
+    state: State<'_, AppState>,
+    req: FinalizeExportRequest,
+) -> Result<ExportResult, String> {
+    finalize_and_export_service(&state.db, req)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{DiscrepancyLogInput, ExistingDatePolicy, ExportOptions, ReconciliationRow};
+
+    fn dummy_row(code: &str, name: &str, diff: f64) -> ReconciliationRow {
+        ReconciliationRow {
+            item_id: code.to_string(),
+            item_name: name.to_string(),
+            unit_id: "CAI".to_string(),
+            product_group: "BREAD".to_string(),
+            excel_row_index: None,
+            is_new_master_item: true,
+            prev_stock_raw: 0.0,
+            prev_stock_final: 0.0,
+            nhap_raw: 5.0,
+            nhap_final: 5.0,
+            ban_raw: 3.0,
+            ban_final: 3.0,
+            xuat_huy_raw: 0.0,
+            xuat_huy_final: 0.0,
+            closing_raw: 2.0 - diff,
+            closing_final: 2.0 - diff,
+            diff,
+            has_zero_price_rows: false,
+            sales_line_count: 1,
+            unit_price: Some(30000.0),
+            alias_breakdown: Vec::new(),
+            overridden_fields: Vec::new(),
+            override_reason: None,
+        }
+    }
+
+    #[test]
+    fn test_finalize_mode_a_auto_upserts_master_to_sqlite() {
+        let db = Database::open_in_memory().unwrap();
+        let out = std::env::temp_dir().join("fstore_test_cmd_finalize.xlsx");
+        let res = finalize_and_export_service(
+            &db,
+            FinalizeExportRequest {
+                reconcile_date: "2026-12-28".to_string(),
+                store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+                source_mode: SourceMode::Excel,
+                source_workbook_path: None,
+                source_sheet_name: None,
+                rows: vec![dummy_row("VN102476", "MINI CHOCO BANANA ROLL CAKE", 0.0)],
+                discrepancy_logs: Vec::new(),
+                export_options: ExportOptions {
+                    mode: ExportMode::ModeBClean,
+                    output_path: out.to_string_lossy().to_string(),
+                    source_workbook_path: None,
+                    source_sheet_name: None,
+                    existing_date_policy: ExistingDatePolicy::Overwrite,
+                    write_note_lech: false,
+                    allow_overwrite_source: false,
+                    prev_date_label: None,
+                },
+            },
+        )
+        .unwrap();
+        assert!(res.session_id.is_some());
+        let masters = db.list_master_items(true).unwrap();
+        assert!(masters.iter().any(|m| m.item_id == "VN102476"));
+        std::fs::remove_file(out).ok();
+    }
+
+    #[test]
+    fn test_reopen_and_refinalize_replaces_logs_atomically() {
+        let db = Database::open_in_memory().unwrap();
+        let out = std::env::temp_dir().join("fstore_test_cmd_reopen.xlsx");
+        let req = FinalizeExportRequest {
+            reconcile_date: "2026-12-28".to_string(),
+            store_name: "PARIS BAGUETTE - Sky Garden".to_string(),
+            source_mode: SourceMode::Sqlite,
+            source_workbook_path: None,
+            source_sheet_name: None,
+            rows: vec![dummy_row("VN101346", "FRESH CREAM CASTELLA CAKE", 1.0)],
+            discrepancy_logs: vec![DiscrepancyLogInput {
+                item_id: "VN101346".to_string(),
+                item_name: "FRESH CREAM CASTELLA CAKE".to_string(),
+                diff_qty: 1.0,
+                reason_type: "Hủy sót".to_string(),
+                paired_item_id: None,
+                note: "Lần 1".to_string(),
+                resolution_status: Some("chưa xử lý".to_string()),
+            }],
+            export_options: ExportOptions {
+                mode: ExportMode::ModeBClean,
+                output_path: out.to_string_lossy().to_string(),
+                source_workbook_path: None,
+                source_sheet_name: None,
+                existing_date_policy: ExistingDatePolicy::Overwrite,
+                write_note_lech: true,
+                allow_overwrite_source: false,
+                prev_date_label: None,
+            },
+        };
+        finalize_and_export_service(&db, req.clone()).unwrap();
+        let _draft = db.reopen_finalized_as_draft("2026-12-28").unwrap();
+        finalize_and_export_service(&db, req).unwrap();
+
+        assert_eq!(db.count_sessions_for_date("2026-12-28", "FINALIZED").unwrap(), 1);
+        assert_eq!(db.count_sessions_for_date("2026-12-28", "DRAFT").unwrap(), 0);
+        assert_eq!(db.count_discrepancy_logs_for_date("2026-12-28").unwrap(), 1);
+        std::fs::remove_file(out).ok();
+    }
+}
