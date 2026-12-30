@@ -1,10 +1,12 @@
 import { useEffect } from "react";
+import { AnimatePresence, motion } from "motion/react";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { UpdateDialog } from "@/components/updater/UpdateDialog";
 import { ConfigPage } from "@/features/config/ConfigPage";
 import { SessionHistoryPage } from "@/features/history/SessionHistoryPage";
 import { ReconcilePage } from "@/features/reconcile/ReconcilePage";
+import { TRANSITION_BASE } from "@/lib/motion";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useNavigationStore } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -43,9 +45,20 @@ function App() {
 
   return (
     <AppShell>
-      {activeRoute === "reconcile" ? <ReconcilePage /> : null}
-      {activeRoute === "config" ? <ConfigPage /> : null}
-      {activeRoute === "history" ? <SessionHistoryPage /> : null}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={activeRoute}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={TRANSITION_BASE}
+          className="flex-1 min-h-0 flex flex-col"
+        >
+          {activeRoute === "reconcile" ? <ReconcilePage /> : null}
+          {activeRoute === "config" ? <ConfigPage /> : null}
+          {activeRoute === "history" ? <SessionHistoryPage /> : null}
+        </motion.div>
+      </AnimatePresence>
       <UpdateDialog />
     </AppShell>
   );

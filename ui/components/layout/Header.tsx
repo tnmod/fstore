@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { motion } from "motion/react";
 import {
   Check,
   ChevronRight,
@@ -25,6 +26,7 @@ import {
 } from "@/components/ui/tooltip";
 import { VnDateInput } from "@/components/ui/vn-date-input";
 import { formatDateTimeVn } from "@/lib/format";
+import { SPRING_TAB, TRANSITION_FAST } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useNavigationStore } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -156,8 +158,8 @@ export function Header() {
                     onClick={() => clickable && setStep(s.id)}
                     aria-current={isCurrent ? "step" : undefined}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md px-1.5 lg:px-2 py-1 text-xs transition-[color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
-                      isCurrent && "text-foreground font-medium bg-muted",
+                      "relative inline-flex items-center gap-1.5 rounded-md px-1.5 lg:px-2 py-1 text-xs transition-[color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      isCurrent && "text-foreground font-medium",
                       isDone &&
                         !isCurrent &&
                         "text-muted-foreground hover:text-foreground hover:bg-muted/60",
@@ -168,9 +170,17 @@ export function Header() {
                         "opacity-45 cursor-not-allowed hover:bg-transparent hover:text-muted-foreground",
                     )}
                   >
+                    {isCurrent ? (
+                      <motion.span
+                        layoutId="header-step-pill"
+                        transition={SPRING_TAB}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-md bg-muted pointer-events-none"
+                      />
+                    ) : null}
                     <span
                       className={cn(
-                        "size-4 rounded-full inline-flex items-center justify-center text-[10px] font-semibold tabular-nums leading-none",
+                        "relative z-10 size-4 rounded-full inline-flex items-center justify-center text-[10px] font-semibold tabular-nums leading-none transition-colors duration-150",
                         isCurrent && "bg-foreground text-background",
                         isDone &&
                           !isCurrent &&
@@ -180,17 +190,27 @@ export function Header() {
                           "border border-border text-muted-foreground bg-card",
                       )}
                     >
-                      {isDone ? (
-                        <Check
-                          strokeWidth={2.5}
-                          aria-hidden="true"
-                          className="size-2.5"
-                        />
-                      ) : (
-                        s.id
-                      )}
+                      <motion.span
+                        key={isDone ? "done" : s.id}
+                        initial={{ scale: 0.75, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={TRANSITION_FAST}
+                        className="inline-flex items-center justify-center"
+                      >
+                        {isDone ? (
+                          <Check
+                            strokeWidth={2.5}
+                            aria-hidden="true"
+                            className="size-2.5"
+                          />
+                        ) : (
+                          s.id
+                        )}
+                      </motion.span>
                     </span>
-                    <span className="whitespace-nowrap">{s.label}</span>
+                    <span className="relative z-10 whitespace-nowrap">
+                      {s.label}
+                    </span>
                   </button>
                   {idx < STEPS.length - 1 ? (
                     <ChevronRight

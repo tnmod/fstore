@@ -60,7 +60,31 @@ function EditableNumberCell({
 }: EditableNumberCellProps) {
   const [text, setText] = useState(String(value));
   const [focused, setFocused] = useState(false);
+  const [pulseKind, setPulseKind] = useState<"edit" | "revert" | null>(null);
   const skipBlurCommitRef = useRef(false);
+  const pulseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current != null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerPulse = (kind: "edit" | "revert") => {
+    if (pulseTimerRef.current != null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    setPulseKind(null);
+    window.requestAnimationFrame(() => {
+      setPulseKind(kind);
+      pulseTimerRef.current = window.setTimeout(() => {
+        setPulseKind(null);
+        pulseTimerRef.current = null;
+      }, 240);
+    });
+  };
 
   useEffect(() => {
     if (!focused) {
@@ -89,6 +113,7 @@ function EditableNumberCell({
     setFocused(false);
     if (Math.abs(parsed - value) > 1e-6) {
       onCommit(parsed);
+      triggerPulse("edit");
     } else {
       setText(String(Math.round(value * 1000) / 1000));
     }
@@ -100,7 +125,10 @@ function EditableNumberCell({
       {isOverridden ? (
         <button
           type="button"
-          onClick={onUndo}
+          onClick={() => {
+            onUndo();
+            triggerPulse("revert");
+          }}
           title="Khôi phục số gốc"
           aria-label={`Khôi phục ${label}`}
           className="text-[var(--override-fg)] opacity-75 hover:opacity-100 p-0.5 rounded transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -166,6 +194,8 @@ function EditableNumberCell({
               isOverridden
                 ? "bg-[var(--override-bg)] border-[var(--override-border)] shadow-[inset_3px_0_0_var(--override-accent)] text-[var(--override-fg)] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/25"
                 : "bg-transparent border-transparent text-foreground hover:border-border hover:bg-background focus-visible:outline-none focus-visible:bg-card focus-visible:border-foreground focus-visible:ring-2 focus-visible:ring-foreground/20",
+              pulseKind === "edit" && "animate-cell-edit",
+              pulseKind === "revert" && "animate-cell-revert",
             )}
           />
         </TooltipTrigger>

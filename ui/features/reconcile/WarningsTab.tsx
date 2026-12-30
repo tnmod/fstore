@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -30,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { formatQty, sourceShortLabel } from "@/lib/format";
+import { TRANSITION_BASE } from "@/lib/motion";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
 import type { ValidationWarning } from "@/types/fstore";
@@ -208,6 +210,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
             </div>
           </div>
           <div className="divide-y divide-border">
+            <AnimatePresence initial={false}>
             {v0Kitchen.map((w) => {
               const badgeLabel =
                 w.kind === "MISSING_EXPORT_REPORT_FOR_KITCHEN_LOSS"
@@ -217,8 +220,12 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                     : "Không phải hủy bếp";
               const isError = w.severity === "ERROR";
               return (
-                <div
+                <motion.div
                   key={w.id}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={TRANSITION_BASE}
                   className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40 transition-colors"
                 >
                   <div className="min-w-0 space-y-0.5">
@@ -260,9 +267,10 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                       Nhảy tới dòng
                     </Button>
                   ) : null}
-                </div>
+                </motion.div>
               );
             })}
+            </AnimatePresence>
           </div>
         </section>
       ) : null}
@@ -293,12 +301,17 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
             </div>
           </div>
           <div className="divide-y divide-border">
+            <AnimatePresence initial={false}>
             {v1.map((w) => {
               const row = result.rows.find((r) => r.itemId === w.itemId);
               const isOverridden = Boolean(row && row.overriddenFields.length > 0);
               return (
-              <div
+              <motion.div
                 key={w.id}
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={TRANSITION_BASE}
                 className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40 transition-colors"
               >
                 <div className="min-w-0 space-y-0.5">
@@ -341,9 +354,10 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                   <Search strokeWidth={1.75} aria-hidden="true" />
                   Nhảy tới dòng
                 </Button>
-              </div>
+              </motion.div>
               );
             })}
+            </AnimatePresence>
           </div>
         </section>
       ) : null}
@@ -372,8 +386,16 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
             </p>
           </div>
           <div className="divide-y divide-border">
+            <AnimatePresence initial={false}>
             {v2.map((w) => (
-              <div key={w.id} className="px-4 py-3 space-y-2">
+              <motion.div
+                key={w.id}
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={TRANSITION_BASE}
+                className="px-4 py-3 space-y-2"
+              >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
                     <span
@@ -421,8 +443,9 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                     </div>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             ))}
+            </AnimatePresence>
           </div>
         </section>
       ) : null}
@@ -447,9 +470,14 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
             </p>
           </div>
           <div className="divide-y divide-border">
+            <AnimatePresence initial={false}>
             {v3Alias.map((w) => (
-              <div
+              <motion.div
                 key={w.id}
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={TRANSITION_BASE}
                 className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
               >
                 <div className="space-y-0.5 min-w-0">
@@ -513,8 +541,9 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                     Bỏ qua mã này
                   </Button>
                 </div>
-              </div>
+              </motion.div>
             ))}
+            </AnimatePresence>
           </div>
         </section>
       ) : null}
@@ -543,9 +572,14 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
             </p>
           </div>
           <div className="divide-y divide-border">
+            <AnimatePresence initial={false}>
             {v3New.map((w) => (
-              <div
+              <motion.div
                 key={w.id}
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={TRANSITION_BASE}
                 className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
               >
                 <div className="min-w-0 space-y-0.5">
@@ -599,8 +633,9 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                     Bỏ qua mã này
                   </Button>
                 </div>
-              </div>
+              </motion.div>
             ))}
+            </AnimatePresence>
           </div>
         </section>
       ) : null}

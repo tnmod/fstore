@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeftRight, CheckCircle2, Link2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -20,6 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { DISCREPANCY_REASON_OPTIONS, formatDiff } from "@/lib/format";
+import { TRANSITION_BASE } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
 
@@ -85,13 +87,18 @@ export function DiscrepancyTab() {
               pairs.length > 1 ? "grid-cols-1 xl:grid-cols-2" : "grid-cols-1",
             )}
           >
+            <AnimatePresence initial={false}>
             {pairs.map((p) => {
               const isPaired =
                 discrepancyNotes[p.posItemId]?.pairedItemId === p.negItemId &&
                 discrepancyNotes[p.negItemId]?.pairedItemId === p.posItemId;
               return (
-                <div
+                <motion.div
                   key={`${p.posItemId}-${p.negItemId}`}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={TRANSITION_BASE}
                   className={cn(
                     "rounded-lg border bg-card p-3.5 space-y-3 transition-colors",
                     isPaired
@@ -204,9 +211,10 @@ export function DiscrepancyTab() {
                       )}
                     </Button>
                   </div>
-                </div>
+                </motion.div>
               );
             })}
+            </AnimatePresence>
           </div>
         </section>
       ) : null}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -24,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { TRANSITION_FAST } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import {
   formatMb,
@@ -52,6 +54,7 @@ export function UpdateDialog() {
   const releases = useUpdaterStore((s) => s.releases);
   const isLoadingList = useUpdaterStore((s) => s.isLoadingList);
   const listError = useUpdaterStore((s) => s.listError);
+  const lastCheckedAt = useUpdaterStore((s) => s.lastCheckedAt);
 
   const installStatus = useUpdaterStore((s) => s.installStatus);
   const installingVersion = useUpdaterStore((s) => s.installingVersion);
@@ -69,19 +72,58 @@ export function UpdateDialog() {
   const [confirmDowngradeVersion, setConfirmDowngradeVersion] = useState<
     string | null
   >(null);
+  const [showUpToDateCheck, setShowUpToDateCheck] = useState(false);
+  const refreshTimerRef = useRef<number | null>(null);
 
   const isBusy =
     installStatus === "downloading" || installStatus === "installing";
 
   useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current != null) {
+        window.clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!dialogOpen) {
       setConfirmDowngradeVersion(null);
+      setShowUpToDateCheck(false);
+      if (refreshTimerRef.current != null) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       return;
     }
     if (hasUpdate && latestVersion) {
       setExpandedVersion((prev) => prev ?? latestVersion);
     }
   }, [dialogOpen, hasUpdate, latestVersion]);
+
+  const handleManualRefresh = async () => {
+    setShowUpToDateCheck(false);
+    if (refreshTimerRef.current != null) {
+      window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+    const res = await refreshReleases({ manual: true });
+    if (res.ok && res.isUpToDate) {
+      setShowUpToDateCheck(true);
+      refreshTimerRef.current = window.setTimeout(() => {
+        setShowUpToDateCheck(false);
+        refreshTimerRef.current = null;
+      }, 1600);
+    }
+  };
+
+  const lastCheckedTime = lastCheckedAt
+    ? new Date(lastCheckedAt).toLocaleTimeString("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : null;
 
   const progressText =
     installStatus === "installing"
@@ -139,11 +181,15 @@ export function UpdateDialog() {
                   Phiên bản ứng dụng
                 </DialogTitle>
                 <DialogDescription className="text-xs font-mono tabular-nums mt-0.5">
-                  {!hasUpdate && latestVersion && currentVersion === latestVersion
-                    ? `Phiên bản hiện tại v${currentVersion} · Đã là bản mới nhất`
-                    : hasUpdate && latestVersion
-                      ? `Đang dùng v${currentVersion} · Có bản mới v${latestVersion}`
-                      : `Đang dùng v${currentVersion}`}
+                  {isLoadingList
+                    ? "Đang kiểm tra phiên bản mới…"
+                    : !hasUpdate &&
+                        latestVersion &&
+                        currentVersion === latestVersion
+                      ? `Phiên bản hiện tại v${currentVersion} · Đã là bản mới nhất${lastCheckedTime ? ` · Cập nhật lúc ${lastCheckedTime}` : ""}`
+                      : hasUpdate && latestVersion
+                        ? `Đang dùng v${currentVersion} · Có bản mới v${latestVersion}${lastCheckedTime ? ` · Cập nhật lúc ${lastCheckedTime}` : ""}`
+                        : `Đang dùng v${currentVersion}${lastCheckedTime ? ` · Cập nhật lúc ${lastCheckedTime}` : ""}`}
                 </DialogDescription>
               </div>
             </div>
@@ -151,16 +197,33 @@ export function UpdateDialog() {
               type="button"
               variant="outline"
               size="icon"
-              className="size-7 shrink-0"
+              className={cn(
+                "size-7 shrink-0",
+                showUpToDateCheck &&
+                  "border-emerald-300 text-emerald-600 dark:border-emerald-800 dark:text-emerald-400",
+              )}
               disabled={isLoadingList || isBusy}
-              onClick={() => void refreshReleases()}
-              title="Làm mới danh sách phiên bản"
+              onClick={() => void handleManualRefresh()}
+              title={
+                isLoadingList
+                  ? "Đang kiểm tra…"
+                  : showUpToDateCheck
+                    ? "Đang dùng phiên bản mới nhất"
+                    : "Làm mới danh sách phiên bản"
+              }
               aria-label="Làm mới danh sách phiên bản"
             >
-              <RefreshCw
-                strokeWidth={1.75}
-                className={cn("size-3.5", isLoadingList && "animate-spin")}
-              />
+              {showUpToDateCheck && !isLoadingList ? (
+                <Check
+                  strokeWidth={2}
+                  className="size-3.5 animate-in zoom-in-75 duration-150"
+                />
+              ) : (
+                <RefreshCw
+                  strokeWidth={1.75}
+                  className={cn("size-3.5", isLoadingList && "animate-spin")}
+                />
+              )}
             </Button>
           </div>
         </DialogHeader>
@@ -238,7 +301,7 @@ export function UpdateDialog() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => void refreshReleases()}
+              onClick={() => void handleManualRefresh()}
             >
               <RefreshCw strokeWidth={1.75} className="size-3.5" />
               Thử lại
@@ -249,7 +312,12 @@ export function UpdateDialog() {
             Chưa có phiên bản phát hành nào trên máy chủ cập nhật.
           </div>
         ) : (
-          <div className="max-h-[380px] overflow-y-auto pr-1 space-y-2">
+          <div
+            className={cn(
+              "max-h-[380px] overflow-y-auto pr-1 space-y-2 transition-opacity duration-150",
+              isLoadingList && "opacity-55 pointer-events-none",
+            )}
+          >
             {listError ? (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle strokeWidth={1.75} aria-hidden="true" />
@@ -376,48 +444,66 @@ export function UpdateDialog() {
                   </div>
 
                   {/* Inline Downgrade Confirmation */}
-                  {isConfirming && !isBusy ? (
-                    <div className="mx-3 mb-2.5 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-2 flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-[var(--diff-surplus-fg)] leading-snug">
-                        Sao lưu dữ liệu và hạ cấp xuống{" "}
-                        <strong className="font-mono tabular-nums">
-                          v{item.version}
-                        </strong>
-                        ?
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-6 px-2 text-[11px]"
-                          onClick={() => setConfirmDowngradeVersion(null)}
-                        >
-                          Hủy
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="h-6 px-2 text-[11px]"
-                          onClick={() => {
-                            setConfirmDowngradeVersion(null);
-                            void installRelease(item);
-                          }}
-                        >
-                          Xác nhận
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
+                  <AnimatePresence initial={false}>
+                    {isConfirming && !isBusy ? (
+                      <motion.div
+                        key={`confirm-${item.version}`}
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={TRANSITION_FAST}
+                        className="mx-3 mb-2.5 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <span className="text-[11px] text-[var(--diff-surplus-fg)] leading-snug">
+                          Sao lưu dữ liệu và hạ cấp xuống{" "}
+                          <strong className="font-mono tabular-nums">
+                            v{item.version}
+                          </strong>
+                          ?
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => setConfirmDowngradeVersion(null)}
+                          >
+                            Hủy
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => {
+                              setConfirmDowngradeVersion(null);
+                              void installRelease(item);
+                            }}
+                          >
+                            Xác nhận
+                          </Button>
+                        </div>
+                      </motion.div>
+                    ) : null}
+                  </AnimatePresence>
 
                   {/* Expandable Release Notes */}
-                  {isExpanded ? (
-                    <div className="border-t border-border px-3 py-2 bg-muted/20 text-[11px] text-foreground whitespace-pre-wrap leading-relaxed select-text">
-                      {hasNotes
-                        ? item.body.trim()
-                        : "Cải thiện hiệu năng và sửa một số lỗi nhỏ."}
-                    </div>
-                  ) : null}
+                  <AnimatePresence initial={false}>
+                    {isExpanded ? (
+                      <motion.div
+                        key={`notes-${item.version}`}
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={TRANSITION_FAST}
+                        className="border-t border-border px-3 py-2 bg-muted/20 text-[11px] text-foreground whitespace-pre-wrap leading-relaxed select-text"
+                      >
+                        {hasNotes
+                          ? item.body.trim()
+                          : "Cải thiện hiệu năng và sửa một số lỗi nhỏ."}
+                      </motion.div>
+                    ) : null}
+                  </AnimatePresence>
                 </div>
               );
             })}

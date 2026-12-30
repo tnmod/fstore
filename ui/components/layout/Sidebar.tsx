@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import {
   AlertTriangle,
   ClipboardCheck,
@@ -19,6 +20,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { SPRING_TAB } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useNavigationStore, type AppRoute } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -132,25 +134,33 @@ export function Sidebar() {
               onClick={() => setActiveRoute(item.id)}
               aria-current={isActive ? "page" : undefined}
               className={cn(
-                "relative w-full text-left rounded-md flex items-center gap-2.5 transition-[color,background-color,border-color] duration-150 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                "relative w-full text-left rounded-md flex items-center gap-2.5 transition-[color,background-color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                 sidebarCollapsed
                   ? "justify-center size-9 mx-auto p-0"
                   : "h-8 px-2.5",
                 isActive
-                  ? "bg-sidebar-active text-sidebar-active-foreground border-border font-medium"
-                  : "text-muted-foreground border-transparent hover:bg-muted/70 hover:text-foreground",
+                  ? "text-sidebar-active-foreground font-medium"
+                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
               )}
             >
+              {isActive ? (
+                <motion.span
+                  layoutId="sidebar-nav-pill"
+                  transition={SPRING_TAB}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-md bg-sidebar-active border border-border pointer-events-none"
+                />
+              ) : null}
               <Icon
                 strokeWidth={1.75}
                 aria-hidden="true"
                 className={cn(
-                  "size-4 shrink-0",
+                  "relative z-10 size-4 shrink-0",
                   isActive ? "text-foreground" : "text-muted-foreground",
                 )}
               />
               {!sidebarCollapsed ? (
-                <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
+                <div className="relative z-10 min-w-0 flex-1 flex items-center justify-between gap-2">
                   <span className="text-[13px] truncate">{item.label}</span>
                   {item.id === "reconcile" && discrepancyCount > 0 ? (
                     <span className="inline-flex items-center justify-center h-4.5 min-w-4.5 px-1 rounded-full border border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] text-[10px] font-semibold tabular-nums leading-none">
@@ -161,7 +171,7 @@ export function Sidebar() {
               ) : item.id === "reconcile" && discrepancyCount > 0 ? (
                 <span
                   aria-label={`${discrepancyCount} mã lệch`}
-                  className="absolute top-1 right-1 size-2 rounded-full bg-[#dc2626] ring-2 ring-sidebar"
+                  className="z-10 absolute top-1 right-1 size-2 rounded-full bg-[#dc2626] ring-2 ring-sidebar"
                 />
               ) : null}
             </button>
@@ -276,18 +286,26 @@ export function Sidebar() {
                         : `Giao diện ${opt.label}`
                     }
                     className={cn(
-                      "flex items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-medium transition-[color,background-color,border-color] duration-150 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      "relative flex items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-medium transition-[color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                       active
-                        ? "bg-card text-foreground border-border"
-                        : "text-muted-foreground hover:text-foreground border-transparent",
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
                   >
+                    {active ? (
+                      <motion.span
+                        layoutId="sidebar-theme-pill"
+                        transition={SPRING_TAB}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
+                      />
+                    ) : null}
                     <Icon
                       strokeWidth={1.75}
                       aria-hidden="true"
-                      className="size-3 shrink-0"
+                      className="relative z-10 size-3 shrink-0"
                     />
-                    <span>{opt.label}</span>
+                    <span className="relative z-10">{opt.label}</span>
                   </button>
                 );
               })}
@@ -301,7 +319,7 @@ export function Sidebar() {
                 disabled={isUpdaterBusy}
                 onClick={openVersionModal}
                 className={cn(
-                  "relative inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-[color,background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60",
+                  "relative inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60",
                   hasUpdate
                     ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
                     : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted",
@@ -329,11 +347,8 @@ export function Sidebar() {
                 {hasUpdate ? (
                   <span
                     aria-label="Có bản cập nhật mới"
-                    className="relative flex size-2 shrink-0"
-                  >
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full size-2 bg-emerald-500" />
-                  </span>
+                    className="size-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)] shrink-0"
+                  />
                 ) : null}
               </button>
             </div>
@@ -348,7 +363,7 @@ export function Sidebar() {
                   onClick={openVersionModal}
                   aria-label="Cập nhật"
                   className={cn(
-                    "relative size-8 mx-auto rounded-md border bg-card hover:bg-muted flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60",
+                    "relative size-8 mx-auto rounded-md border bg-card hover:bg-muted flex items-center justify-center transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60",
                     hasUpdate
                       ? "border-emerald-400 text-emerald-600 dark:border-emerald-700 dark:text-emerald-400"
                       : "border-border text-foreground",
@@ -370,11 +385,8 @@ export function Sidebar() {
                   {hasUpdate ? (
                     <span
                       aria-label="Có bản cập nhật mới"
-                      className="absolute top-0.5 right-0.5 flex size-2"
-                    >
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex rounded-full size-2 bg-emerald-500 ring-1 ring-card" />
-                    </span>
+                      className="absolute top-0.5 right-0.5 size-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)] ring-1 ring-card"
+                    />
                   ) : null}
                 </button>
               </TooltipTrigger>

@@ -105,6 +105,7 @@ interface UpdaterState {
   releases: AppReleaseItem[];
   isLoadingList: boolean;
   listError: string | null;
+  lastCheckedAt: string | null;
   dialogOpen: boolean;
 
   installStatus: InstallStatus;
@@ -117,10 +118,18 @@ interface UpdaterState {
 
   loadCurrentVersion: () => Promise<void>;
   checkOnStartup: () => Promise<void>;
-  refreshReleases: () => Promise<void>;
+  refreshReleases: (options?: {
+    manual?: boolean;
+  }) => Promise<{ ok: boolean; isUpToDate: boolean }>;
   openVersionModal: () => void;
   closeDialog: () => void;
   installRelease: (item: AppReleaseItem) => Promise<void>;
+}
+
+const MIN_MANUAL_REFRESH_MS = 700;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function extractErrorMessage(err: unknown, fallback: string): string {
@@ -137,6 +146,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   releases: [],
   isLoadingList: false,
   listError: null,
+  lastCheckedAt: null,
   dialogOpen: false,
 
   installStatus: "idle",
@@ -170,6 +180,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         rollbackFloorVersion: res.rollbackFloorVersion,
         releases: res.releases,
         listError: null,
+        lastCheckedAt: new Date().toISOString(),
       });
 
       if (res.hasUpdate && res.latestVersion) {
@@ -187,12 +198,16 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     }
   },
 
-  refreshReleases: async () => {
+  refreshReleases: async ({ manual = false } = {}) => {
     const { isLoadingList } = get();
-    if (isLoadingList) return;
+    if (isLoadingList) return { ok: false, isUpToDate: false };
 
     if (!isTauriRuntime()) {
       if (import.meta.env.DEV) {
+        if (manual) {
+          set({ isLoadingList: true, listError: null });
+          await sleep(MIN_MANUAL_REFRESH_MS);
+        }
         const mock = buildDevPreviewMockResponse();
         set({
           currentVersion: mock.currentVersion,
@@ -202,20 +217,35 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
           releases: mock.releases,
           isLoadingList: false,
           listError: null,
+          lastCheckedAt: new Date().toISOString(),
         });
-        return;
+        if (manual && mock.hasUpdate && mock.latestVersion) {
+          toast.info(`Đã tìm thấy bản mới v${mock.latestVersion}`);
+        }
+        return { ok: true, isUpToDate: !mock.hasUpdate };
       }
+      const msg =
+        "Tính năng quản lý phiên bản chỉ khả dụng trên ứng dụng cài đặt Windows.";
       set({
         isLoadingList: false,
-        listError:
-          "Tính năng quản lý phiên bản chỉ khả dụng trên ứng dụng cài đặt Windows.",
+        listError: msg,
       });
-      return;
+      if (manual) {
+        toast.error(msg);
+      }
+      return { ok: false, isUpToDate: false };
     }
 
+    const startedAt = Date.now();
     set({ isLoadingList: true, listError: null });
     try {
       const res = await listAppReleases();
+      if (manual) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < MIN_MANUAL_REFRESH_MS) {
+          await sleep(MIN_MANUAL_REFRESH_MS - elapsed);
+        }
+      }
       set({
         currentVersion: res.currentVersion,
         latestVersion: res.latestVersion,
@@ -224,8 +254,19 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         releases: res.releases,
         isLoadingList: false,
         listError: null,
+        lastCheckedAt: new Date().toISOString(),
       });
+      if (manual && res.hasUpdate && res.latestVersion) {
+        toast.info(`Đã tìm thấy bản mới v${res.latestVersion}`);
+      }
+      return { ok: true, isUpToDate: !res.hasUpdate };
     } catch (err) {
+      if (manual) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < MIN_MANUAL_REFRESH_MS) {
+          await sleep(MIN_MANUAL_REFRESH_MS - elapsed);
+        }
+      }
       const msg = extractErrorMessage(
         err,
         "Không thể tải danh sách phiên bản. Vui lòng kiểm tra mạng và thử lại.",
@@ -234,6 +275,10 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         isLoadingList: false,
         listError: msg,
       });
+      if (manual) {
+        toast.error(msg);
+      }
+      return { ok: false, isUpToDate: false };
     }
   },
 

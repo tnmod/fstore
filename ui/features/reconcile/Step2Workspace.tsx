@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { motion } from "motion/react";
 import { AlertCircle, AlertTriangle, ArrowLeft, ArrowRight, Search } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -8,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DiscrepancyTab } from "@/features/reconcile/DiscrepancyTab";
 import { ReconcileTable } from "@/features/reconcile/ReconcileTable";
 import { WarningsTab } from "@/features/reconcile/WarningsTab";
+import { SPRING_TAB, TRANSITION_FAST } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
 
@@ -147,9 +149,15 @@ export function Step2Workspace() {
           <span className="text-xs text-muted-foreground font-medium">
             Tổng số
           </span>
-          <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+          <motion.span
+            key={summary.totalItems}
+            initial={{ opacity: 0.45, y: -3 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={TRANSITION_FAST}
+            className="font-mono text-sm font-semibold tabular-nums text-foreground"
+          >
             {summary.totalItems}
-          </span>
+          </motion.span>
         </button>
 
         <button
@@ -170,9 +178,15 @@ export function Step2Workspace() {
             />
             Khớp
           </span>
-          <span className="font-mono text-sm font-semibold tabular-nums text-[var(--diff-ok-fg)]">
+          <motion.span
+            key={summary.matchedCount}
+            initial={{ opacity: 0.45, y: -3 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={TRANSITION_FAST}
+            className="font-mono text-sm font-semibold tabular-nums text-[var(--diff-ok-fg)]"
+          >
             {summary.matchedCount}
-          </span>
+          </motion.span>
         </button>
 
         <button
@@ -203,7 +217,11 @@ export function Step2Workspace() {
                 −{summary.surplusCount}
               </span>
             </span>
-            <span
+            <motion.span
+              key={summary.discrepancyCount}
+              initial={{ opacity: 0.45, y: -3 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={TRANSITION_FAST}
               className={cn(
                 "font-mono text-sm font-semibold tabular-nums",
                 summary.discrepancyCount > 0
@@ -212,7 +230,7 @@ export function Step2Workspace() {
               )}
             >
               {summary.discrepancyCount}
-            </span>
+            </motion.span>
           </div>
         </button>
 
@@ -232,7 +250,11 @@ export function Step2Workspace() {
               (Đã sửa {summary.overriddenCount} · Bỏ qua {summary.excludedCount})
             </span>
           </div>
-          <span
+          <motion.span
+            key={summary.warningCount}
+            initial={{ opacity: 0.45, y: -3 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={TRANSITION_FAST}
             className={cn(
               "font-mono text-sm font-semibold tabular-nums",
               summary.warningCount > 0
@@ -241,7 +263,7 @@ export function Step2Workspace() {
             )}
           >
             {summary.warningCount}
-          </span>
+          </motion.span>
         </button>
       </div>
 
@@ -253,26 +275,59 @@ export function Step2Workspace() {
       >
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border">
           <TabsList className="border-b-0">
-            <TabsTrigger value="table">
+            <TabsTrigger
+              value="table"
+              className="data-[state=active]:border-transparent"
+            >
               Bảng đối chiếu
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {result.rows.length}
               </span>
+              {tab === "table" ? (
+                <motion.span
+                  layoutId="step2-tab-underline"
+                  transition={SPRING_TAB}
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-px h-[2px] bg-foreground rounded-full pointer-events-none"
+                />
+              ) : null}
             </TabsTrigger>
-            <TabsTrigger value="discrepancy">
+            <TabsTrigger
+              value="discrepancy"
+              className="data-[state=active]:border-transparent"
+            >
               Chênh lệch
               {summary.discrepancyCount > 0 ? (
                 <span className="inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full border border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] text-[10px] font-semibold font-mono tabular-nums leading-none">
                   {summary.discrepancyCount}
                 </span>
               ) : null}
+              {tab === "discrepancy" ? (
+                <motion.span
+                  layoutId="step2-tab-underline"
+                  transition={SPRING_TAB}
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-px h-[2px] bg-foreground rounded-full pointer-events-none"
+                />
+              ) : null}
             </TabsTrigger>
-            <TabsTrigger value="warnings">
+            <TabsTrigger
+              value="warnings"
+              className="data-[state=active]:border-transparent"
+            >
               Cần kiểm tra
               {summary.warningCount > 0 ? (
                 <span className="inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] text-[10px] font-semibold font-mono tabular-nums leading-none">
                   {summary.warningCount}
                 </span>
+              ) : null}
+              {tab === "warnings" ? (
+                <motion.span
+                  layoutId="step2-tab-underline"
+                  transition={SPRING_TAB}
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-px h-[2px] bg-foreground rounded-full pointer-events-none"
+                />
               ) : null}
             </TabsTrigger>
           </TabsList>

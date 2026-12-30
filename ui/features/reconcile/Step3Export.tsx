@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -22,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { extractErrorMessage, formatDateVn, getFileName } from "@/lib/format";
+import { SPRING_TAB, TRANSITION_BASE, TRANSITION_FAST } from "@/lib/motion";
 import { api, pickExcelFiles, pickSaveExcelPath } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/store/useConfigStore";
@@ -360,7 +362,7 @@ export function Step3Export() {
                   aria-checked={active}
                   onClick={() => setExportMode(opt.id)}
                   className={cn(
-                    "relative text-left rounded-lg border p-3.5 transition-[border-color,background-color] duration-150 space-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                    "relative text-left rounded-lg border p-3.5 active:scale-[0.99] transition-[transform,border-color,background-color] duration-100 space-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                     active
                       ? "border-foreground bg-muted/45"
                       : "border-border bg-background hover:bg-muted/40",
@@ -373,12 +375,17 @@ export function Step3Export() {
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "size-4 rounded-full border shrink-0 mt-0.5 flex items-center justify-center",
+                        "size-4 rounded-full border shrink-0 mt-0.5 flex items-center justify-center transition-colors duration-150",
                         active ? "border-foreground" : "border-muted-foreground/50",
                       )}
                     >
                       {active ? (
-                        <span className="size-2 rounded-full bg-foreground" />
+                        <motion.span
+                          initial={{ scale: 0.4, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={TRANSITION_FAST}
+                          className="size-2 rounded-full bg-foreground"
+                        />
                       ) : null}
                     </span>
                   </div>
@@ -390,8 +397,16 @@ export function Step3Export() {
             })}
           </div>
 
+          <AnimatePresence initial={false}>
           {exportMode === "modeAAppend" ? (
-            <div className="space-y-3 pt-3 border-t border-border">
+            <motion.div
+              key="mode-a-options"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={TRANSITION_BASE}
+              className="space-y-3 pt-3 border-t border-border"
+            >
               {isCrossMonthMaster ? (
                 <Alert variant="warning">
                   <AlertCircle strokeWidth={1.75} aria-hidden="true" />
@@ -487,13 +502,21 @@ export function Step3Export() {
                     aria-checked={existingDatePolicy === "overwrite"}
                     onClick={() => setExistingDatePolicy("overwrite")}
                     className={cn(
-                      "px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      "relative px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                       existingDatePolicy === "overwrite"
-                        ? "bg-card text-foreground border-border"
-                        : "text-muted-foreground border-transparent hover:text-foreground",
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    Ghi đè ngày cũ
+                    {existingDatePolicy === "overwrite" ? (
+                      <motion.span
+                        layoutId="step3-date-policy-pill"
+                        transition={SPRING_TAB}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
+                      />
+                    ) : null}
+                    <span className="relative z-10">Ghi đè ngày cũ</span>
                   </button>
                   <button
                     type="button"
@@ -501,13 +524,21 @@ export function Step3Export() {
                     aria-checked={existingDatePolicy === "appendNew"}
                     onClick={() => setExistingDatePolicy("appendNew")}
                     className={cn(
-                      "px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      "relative px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                       existingDatePolicy === "appendNew"
-                        ? "bg-card text-foreground border-border"
-                        : "text-muted-foreground border-transparent hover:text-foreground",
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    Thêm cột ngày mới
+                    {existingDatePolicy === "appendNew" ? (
+                      <motion.span
+                        layoutId="step3-date-policy-pill"
+                        transition={SPRING_TAB}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
+                      />
+                    ) : null}
+                    <span className="relative z-10">Thêm cột ngày mới</span>
                   </button>
                 </div>
               </div>
@@ -523,8 +554,9 @@ export function Step3Export() {
                   sao mới để an toàn).
                 </span>
               </label>
-            </div>
+            </motion.div>
           ) : null}
+          </AnimatePresence>
 
           <div className="pt-3 border-t border-border space-y-3">
             <label className="flex items-start gap-2 text-xs text-muted-foreground">

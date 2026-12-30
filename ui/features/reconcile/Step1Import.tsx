@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -34,6 +35,7 @@ import {
 import { VnDateInput } from "@/components/ui/vn-date-input";
 import { SAMPLE_DEMO_PATHS } from "@/lib/devPreviewMock";
 import { formatDateVn, getFileName, inputFileTypeLabel } from "@/lib/format";
+import { SPRING_TAB, TRANSITION_FAST } from "@/lib/motion";
 import { isTauriRuntime, pickExcelFiles } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/store/useConfigStore";
@@ -233,8 +235,12 @@ export function Step1Import() {
     const meta = inspectedFiles[p];
     const mismatch = dateMismatch(p);
     return (
-      <div
+      <motion.div
         key={p}
+        initial={{ opacity: 0, y: -4 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -4 }}
+        transition={TRANSITION_FAST}
         className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5"
       >
         <div className="min-w-0 flex-1 space-y-1">
@@ -283,33 +289,45 @@ export function Step1Import() {
         >
           <Trash2 strokeWidth={1.75} aria-hidden="true" className="size-3.5" />
         </Button>
-      </div>
+      </motion.div>
     );
   };
 
   return (
     <div className="space-y-3 max-w-5xl mx-auto w-full">
-      {error ? (
-        <Alert variant="destructive">
-          <AlertCircle strokeWidth={1.75} aria-hidden="true" />
-          <AlertTitle>Không thể xử lý file</AlertTitle>
-          <AlertDescription className="flex items-start justify-between gap-4 w-full">
-            <span>{error}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-xs shrink-0"
-              onClick={() => setError(null)}
-            >
-              Đóng
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <AnimatePresence initial={false}>
+        {error ? (
+          <motion.div
+            key="step1-error"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={TRANSITION_FAST}
+          >
+            <Alert variant="destructive">
+              <AlertCircle strokeWidth={1.75} aria-hidden="true" />
+              <AlertTitle>Không thể xử lý file</AlertTitle>
+              <AlertDescription className="flex items-start justify-between gap-4 w-full">
+                <span>{error}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-xs shrink-0"
+                  onClick={() => setError(null)}
+                >
+                  Đóng
+                </Button>
+              </AlertDescription>
+            </Alert>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       {/* Hero Unified Multi-File Drop Zone */}
-      <section
+      <motion.section
         aria-label="Vùng kéo thả tự phân loại file"
+        animate={{ scale: isDragging ? 1.008 : 1 }}
+        transition={TRANSITION_FAST}
         className={cn(
           "rounded-lg border border-dashed bg-card px-5 py-4 transition-[border-color,background-color] duration-150 flex flex-col lg:flex-row lg:items-center justify-between gap-4",
           isDragging
@@ -318,8 +336,10 @@ export function Step1Import() {
         )}
       >
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-          <div
+          <motion.div
             aria-hidden="true"
+            animate={{ scale: isDragging ? 1.06 : 1, y: isDragging ? -2 : 0 }}
+            transition={TRANSITION_FAST}
             className={cn(
               "size-9 rounded-md border flex items-center justify-center shrink-0 transition-colors",
               isDragging
@@ -328,7 +348,7 @@ export function Step1Import() {
             )}
           >
             <UploadCloud strokeWidth={1.75} className="size-4.5" />
-          </div>
+          </motion.div>
           <div className="space-y-1.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-sm font-semibold tracking-tight text-foreground">
@@ -408,10 +428,18 @@ export function Step1Import() {
             Chọn nhiều file…
           </Button>
         </div>
-      </section>
+      </motion.section>
 
       {/* Unclassified files reassignment strip */}
+      <AnimatePresence initial={false}>
       {unclassifiedFiles.length > 0 ? (
+        <motion.div
+          key="unclassified-alert"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={TRANSITION_FAST}
+        >
         <Alert variant="warning">
           <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
           <AlertTitle>
@@ -481,7 +509,9 @@ export function Step1Import() {
             ))}
           </AlertDescription>
         </Alert>
+        </motion.div>
       ) : null}
+      </AnimatePresence>
 
       {/* Compact Master Source Switcher Bar */}
       <section
@@ -501,18 +531,26 @@ export function Step1Import() {
                 aria-checked={sourceMode === "excel"}
                 onClick={() => setSourceMode("excel")}
                 className={cn(
-                  "px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color,background-color,border-color] duration-150 inline-flex items-center gap-1.5 whitespace-nowrap border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                  "relative px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color] duration-150 inline-flex items-center gap-1.5 whitespace-nowrap border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                   sourceMode === "excel"
-                    ? "bg-card text-foreground border-border"
-                    : "text-muted-foreground hover:text-foreground border-transparent",
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
+                {sourceMode === "excel" ? (
+                  <motion.span
+                    layoutId="step1-source-pill"
+                    transition={SPRING_TAB}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
+                  />
+                ) : null}
                 <FileSpreadsheet
                   strokeWidth={1.75}
                   aria-hidden="true"
-                  className="size-3.5"
+                  className="relative z-10 size-3.5"
                 />
-                File tổng tháng
+                <span className="relative z-10">File tổng tháng</span>
               </button>
               <button
                 type="button"
@@ -520,18 +558,26 @@ export function Step1Import() {
                 aria-checked={sourceMode === "sqlite"}
                 onClick={() => setSourceMode("sqlite")}
                 className={cn(
-                  "px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color,background-color,border-color] duration-150 inline-flex items-center gap-1.5 whitespace-nowrap border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                  "relative px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color] duration-150 inline-flex items-center gap-1.5 whitespace-nowrap border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                   sourceMode === "sqlite"
-                    ? "bg-card text-foreground border-border"
-                    : "text-muted-foreground hover:text-foreground border-transparent",
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
+                {sourceMode === "sqlite" ? (
+                  <motion.span
+                    layoutId="step1-source-pill"
+                    transition={SPRING_TAB}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
+                  />
+                ) : null}
                 <Database
                   strokeWidth={1.75}
                   aria-hidden="true"
-                  className="size-3.5"
+                  className="relative z-10 size-3.5"
                 />
-                Dữ liệu đã lưu
+                <span className="relative z-10">Dữ liệu đã lưu</span>
               </button>
             </div>
 
@@ -773,19 +819,28 @@ export function Step1Import() {
             </Button>
           </div>
           <div className="space-y-1.5">
-            {nhapPaths.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground">
-                Chưa có file (để trống tính = 0)
-              </div>
-            ) : (
-              nhapPaths.map((p) =>
-                renderFileItem(
-                  p,
-                  () => removeInputFile("nhap", p),
-                  `Xóa file nhập kho ${getFileName(p)}`,
-                ),
-              )
-            )}
+            <AnimatePresence initial={false}>
+              {nhapPaths.length === 0 ? (
+                <motion.div
+                  key="nhap-empty"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={TRANSITION_FAST}
+                  className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground"
+                >
+                  Chưa có file (để trống tính = 0)
+                </motion.div>
+              ) : (
+                nhapPaths.map((p) =>
+                  renderFileItem(
+                    p,
+                    () => removeInputFile("nhap", p),
+                    `Xóa file nhập kho ${getFileName(p)}`,
+                  ),
+                )
+              )}
+            </AnimatePresence>
           </div>
         </section>
 
@@ -830,12 +885,27 @@ export function Step1Import() {
             </Button>
           </div>
           <div className="space-y-1.5">
+            <AnimatePresence initial={false}>
             {!salesPath ? (
-              <div className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground">
+              <motion.div
+                key="sales-empty"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={TRANSITION_FAST}
+                className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground"
+              >
                 Chưa có file bán hàng
-              </div>
+              </motion.div>
             ) : (
-              <div className="rounded-md border border-border bg-background px-2.5 py-1.5 space-y-2">
+              <motion.div
+                key={salesPath}
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={TRANSITION_FAST}
+                className="rounded-md border border-border bg-background px-2.5 py-1.5 space-y-2"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div
@@ -909,8 +979,9 @@ export function Step1Import() {
                     </Select>
                   </div>
                 ) : null}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         </section>
 
@@ -958,19 +1029,28 @@ export function Step1Import() {
             </Button>
           </div>
           <div className="space-y-1.5">
-            {xuatPaths.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground">
-                Chưa có file (để trống tính = 0)
-              </div>
-            ) : (
-              xuatPaths.map((p) =>
-                renderFileItem(
-                  p,
-                  () => removeInputFile("xuat", p),
-                  `Xóa file xuất hủy ${getFileName(p)}`,
-                ),
-              )
-            )}
+            <AnimatePresence initial={false}>
+              {xuatPaths.length === 0 ? (
+                <motion.div
+                  key="xuat-empty"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={TRANSITION_FAST}
+                  className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground"
+                >
+                  Chưa có file (để trống tính = 0)
+                </motion.div>
+              ) : (
+                xuatPaths.map((p) =>
+                  renderFileItem(
+                    p,
+                    () => removeInputFile("xuat", p),
+                    `Xóa file xuất hủy ${getFileName(p)}`,
+                  ),
+                )
+              )}
+            </AnimatePresence>
           </div>
         </section>
 
@@ -1015,17 +1095,26 @@ export function Step1Import() {
             </Button>
           </div>
           <div className="space-y-1.5">
-            {!kiemkePath ? (
-              <div className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground">
-                Chưa có file kiểm kê cuối ngày
-              </div>
-            ) : (
-              renderFileItem(
-                kiemkePath,
-                () => removeInputFile("kiemke"),
-                "Xóa file kiểm kê",
-              )
-            )}
+            <AnimatePresence initial={false}>
+              {!kiemkePath ? (
+                <motion.div
+                  key="kiemke-empty"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={TRANSITION_FAST}
+                  className="rounded-md border border-dashed border-border bg-background py-3 text-center text-[11px] text-muted-foreground"
+                >
+                  Chưa có file kiểm kê cuối ngày
+                </motion.div>
+              ) : (
+                renderFileItem(
+                  kiemkePath,
+                  () => removeInputFile("kiemke"),
+                  "Xóa file kiểm kê",
+                )
+              )}
+            </AnimatePresence>
           </div>
         </section>
       </div>
@@ -1074,30 +1163,49 @@ export function Step1Import() {
           </Button>
         </div>
 
-        {kitchenLossPaths.length > 0 && xuatPaths.length === 0 ? (
-          <Alert variant="warning">
-            <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
-            <AlertTitle>Thiếu file Báo cáo tổng hợp xuất kho</AlertTitle>
-            <AlertDescription>
-              Bạn đã nạp phiếu hủy bếp nhưng chưa có file Xuất hủy / Xuất kho trong ngày. Chưa thể trừ hủy bếp — vui lòng bổ sung file Xuất kho (cột Xuất hủy sẽ tạm giữ mức 0).
-            </AlertDescription>
-          </Alert>
-        ) : null}
+        <AnimatePresence initial={false}>
+          {kitchenLossPaths.length > 0 && xuatPaths.length === 0 ? (
+            <motion.div
+              key="kitchen-missing-export"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={TRANSITION_FAST}
+            >
+              <Alert variant="warning">
+                <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
+                <AlertTitle>Thiếu file Báo cáo tổng hợp xuất kho</AlertTitle>
+                <AlertDescription>
+                  Bạn đã nạp phiếu hủy bếp nhưng chưa có file Xuất hủy / Xuất kho trong ngày. Chưa thể trừ hủy bếp — vui lòng bổ sung file Xuất kho (cột Xuất hủy sẽ tạm giữ mức 0).
+                </AlertDescription>
+              </Alert>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
         <div className="space-y-1.5">
-          {kitchenLossPaths.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border bg-background py-2.5 text-center text-[11px] text-muted-foreground">
-              Không có phiếu hủy bếp (không bắt buộc)
-            </div>
-          ) : (
-            kitchenLossPaths.map((p) =>
-              renderFileItem(
-                p,
-                () => removeInputFile("kitchenLoss", p),
-                `Xóa phiếu hủy bếp ${getFileName(p)}`,
-              ),
-            )
-          )}
+          <AnimatePresence initial={false}>
+            {kitchenLossPaths.length === 0 ? (
+              <motion.div
+                key="kitchen-empty"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={TRANSITION_FAST}
+                className="rounded-md border border-dashed border-border bg-background py-2.5 text-center text-[11px] text-muted-foreground"
+              >
+                Không có phiếu hủy bếp (không bắt buộc)
+              </motion.div>
+            ) : (
+              kitchenLossPaths.map((p) =>
+                renderFileItem(
+                  p,
+                  () => removeInputFile("kitchenLoss", p),
+                  `Xóa phiếu hủy bếp ${getFileName(p)}`,
+                ),
+              )
+            )}
+          </AnimatePresence>
         </div>
       </section>
 
