@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import { transitionThemeChange } from "@/lib/motion";
+
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
@@ -65,7 +67,12 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     }
     const systemTheme = getSystemTheme();
     const resolvedTheme = pref === "system" ? systemTheme : pref;
-    applyThemeToDom(pref, resolvedTheme);
+    const changed = resolvedTheme !== get().resolvedTheme;
+    if (changed) {
+      transitionThemeChange(() => applyThemeToDom(pref, resolvedTheme));
+    } else {
+      applyThemeToDom(pref, resolvedTheme);
+    }
     set({ theme: pref, resolvedTheme, systemTheme });
   },
 

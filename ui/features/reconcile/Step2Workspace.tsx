@@ -1,15 +1,15 @@
-import { useMemo, useState } from "react";
-import { motion } from "motion/react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, ArrowLeft, ArrowRight, Search } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumericRoll } from "@/components/ui/motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DiscrepancyTab } from "@/features/reconcile/DiscrepancyTab";
 import { ReconcileTable } from "@/features/reconcile/ReconcileTable";
 import { WarningsTab } from "@/features/reconcile/WarningsTab";
-import { SPRING_TAB, TRANSITION_FAST } from "@/lib/motion";
+import { useDirection, useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
 
@@ -32,6 +32,42 @@ export function Step2Workspace() {
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [query, setQuery] = useState("");
   const [highlightItemId, setHighlightItemId] = useState<string | null>(null);
+  const [zeroGlow, setZeroGlow] = useState(false);
+  const prevDiscrepancyRef = useRef<number | null>(null);
+
+  const tabOrder = { table: 0, discrepancy: 1, warnings: 2 } as const;
+  const { dir: tabDir, hasChanged: tabChanged } = useDirection(tabOrder[tab]);
+  const tabDirAttr = tabChanged
+    ? tabDir > 0
+      ? "forward"
+      : "backward"
+    : undefined;
+
+  const { containerRef: tabsListRef, indicatorStyle: tabUnderlineStyle } =
+    useSlidingIndicator(tab, { axis: "x" });
+  const { containerRef: filterBarRef, indicatorStyle: filterPillStyle } =
+    useSlidingIndicator(filterMode);
+
+  const deferredQuery = useDeferredValue(query);
+  const deferredFilterMode = useDeferredValue(filterMode);
+  const effectiveQuery = highlightItemId ? query : deferredQuery;
+  const effectiveFilterMode = highlightItemId ? filterMode : deferredFilterMode;
+
+  const currentDiscrepancyCount = result?.summary.discrepancyCount ?? null;
+  useEffect(() => {
+    if (currentDiscrepancyCount == null) return;
+    if (
+      prevDiscrepancyRef.current != null &&
+      prevDiscrepancyRef.current > 0 &&
+      currentDiscrepancyCount === 0
+    ) {
+      setZeroGlow(true);
+      const t = window.setTimeout(() => setZeroGlow(false), 420);
+      prevDiscrepancyRef.current = currentDiscrepancyCount;
+      return () => window.clearTimeout(t);
+    }
+    prevDiscrepancyRef.current = currentDiscrepancyCount;
+  }, [currentDiscrepancyCount]);
 
   const warningsByItemId = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -67,15 +103,15 @@ export function Step2Workspace() {
 
   const filteredRows = useMemo(() => {
     if (!result) return [];
-    const q = query.trim().toLowerCase();
+    const q = effectiveQuery.trim().toLowerCase();
     return result.rows.filter((r) => {
-      if (filterMode === "matched" && Math.abs(r.diff) > 1e-6) return false;
-      if (filterMode === "diff" && Math.abs(r.diff) <= 1e-6) return false;
-      if (filterMode === "missing" && r.diff <= 1e-6) return false;
-      if (filterMode === "surplus" && r.diff >= -1e-6) return false;
-      if (filterMode === "overridden" && r.overriddenFields.length === 0)
+      if (effectiveFilterMode === "matched" && Math.abs(r.diff) > 1e-6) return false;
+      if (effectiveFilterMode === "diff" && Math.abs(r.diff) <= 1e-6) return false;
+      if (effectiveFilterMode === "missing" && r.diff <= 1e-6) return false;
+      if (effectiveFilterMode === "surplus" && r.diff >= -1e-6) return false;
+      if (effectiveFilterMode === "overridden" && r.overriddenFields.length === 0)
         return false;
-      if (filterMode === "warning" && !warningsByItemId.has(r.itemId))
+      if (effectiveFilterMode === "warning" && !warningsByItemId.has(r.itemId))
         return false;
       if (q) {
         return (
@@ -85,7 +121,7 @@ export function Step2Workspace() {
       }
       return true;
     });
-  }, [result, filterMode, query, warningsByItemId]);
+  }, [result, effectiveFilterMode, effectiveQuery, warningsByItemId]);
 
   if (!result) return null;
 
@@ -149,15 +185,10 @@ export function Step2Workspace() {
           <span className="text-xs text-muted-foreground font-medium">
             Tổng số
           </span>
-          <motion.span
-            key={summary.totalItems}
-            initial={{ opacity: 0.45, y: -3 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={TRANSITION_FAST}
-            className="font-mono text-sm font-semibold tabular-nums text-foreground"
-          >
-            {summary.totalItems}
-          </motion.span>
+          <NumericRoll
+            value={summary.totalItems}
+            className="font-mono text-sm font-semibold text-foreground"
+          />
         </button>
 
         <button
@@ -167,7 +198,7 @@ export function Step2Workspace() {
             setFilterMode(filterMode === "matched" ? "all" : "matched");
           }}
           className={cn(
-            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
+            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors duration-[120ms] ease-[var(--ease-out)] hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
             tab === "table" && filterMode === "matched" && "bg-muted/50",
           )}
         >
@@ -178,15 +209,10 @@ export function Step2Workspace() {
             />
             Khớp
           </span>
-          <motion.span
-            key={summary.matchedCount}
-            initial={{ opacity: 0.45, y: -3 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={TRANSITION_FAST}
-            className="font-mono text-sm font-semibold tabular-nums text-[var(--diff-ok-fg)]"
-          >
-            {summary.matchedCount}
-          </motion.span>
+          <NumericRoll
+            value={summary.matchedCount}
+            className="font-mono text-sm font-semibold text-[var(--diff-ok-fg)]"
+          />
         </button>
 
         <button
@@ -196,12 +222,13 @@ export function Step2Workspace() {
             setFilterMode(filterMode === "diff" ? "all" : "diff");
           }}
           className={cn(
-            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
+            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors duration-[120ms] ease-[var(--ease-out)] hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
             tab === "table" &&
               (filterMode === "diff" ||
                 filterMode === "missing" ||
                 filterMode === "surplus") &&
               "bg-muted/50",
+            zeroGlow && "animate-metric-zero",
           )}
         >
           <span className="text-xs text-muted-foreground font-medium whitespace-nowrap">
@@ -217,20 +244,15 @@ export function Step2Workspace() {
                 −{summary.surplusCount}
               </span>
             </span>
-            <motion.span
-              key={summary.discrepancyCount}
-              initial={{ opacity: 0.45, y: -3 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={TRANSITION_FAST}
+            <NumericRoll
+              value={summary.discrepancyCount}
               className={cn(
-                "font-mono text-sm font-semibold tabular-nums",
+                "font-mono text-sm font-semibold",
                 summary.discrepancyCount > 0
                   ? "text-[var(--diff-missing-fg)]"
                   : "text-foreground",
               )}
-            >
-              {summary.discrepancyCount}
-            </motion.span>
+            />
           </div>
         </button>
 
@@ -238,7 +260,7 @@ export function Step2Workspace() {
           type="button"
           onClick={() => setTab("warnings")}
           className={cn(
-            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
+            "px-3.5 py-2 flex items-center justify-between gap-2 text-left transition-colors duration-[120ms] ease-[var(--ease-out)] hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30",
             tab === "warnings" && "bg-muted/50",
           )}
         >
@@ -250,20 +272,15 @@ export function Step2Workspace() {
               (Đã sửa {summary.overriddenCount} · Bỏ qua {summary.excludedCount})
             </span>
           </div>
-          <motion.span
-            key={summary.warningCount}
-            initial={{ opacity: 0.45, y: -3 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={TRANSITION_FAST}
+          <NumericRoll
+            value={summary.warningCount}
             className={cn(
-              "font-mono text-sm font-semibold tabular-nums",
+              "font-mono text-sm font-semibold",
               summary.warningCount > 0
                 ? "text-[var(--diff-surplus-fg)]"
                 : "text-foreground",
             )}
-          >
-            {summary.warningCount}
-          </motion.span>
+          />
         </button>
       </div>
 
@@ -274,26 +291,25 @@ export function Step2Workspace() {
         className="flex-1 min-h-0 flex flex-col gap-2"
       >
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border">
-          <TabsList className="border-b-0">
+          <TabsList ref={tabsListRef} className="relative border-b-0">
+            <span
+              aria-hidden="true"
+              style={tabUnderlineStyle}
+              className="absolute left-0 -bottom-px h-[2px] bg-foreground rounded-full pointer-events-none"
+            />
             <TabsTrigger
               value="table"
+              data-indicator-active={tab === "table" ? "true" : undefined}
               className="data-[state=active]:border-transparent"
             >
               Bảng đối chiếu
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {result.rows.length}
               </span>
-              {tab === "table" ? (
-                <motion.span
-                  layoutId="step2-tab-underline"
-                  transition={SPRING_TAB}
-                  aria-hidden="true"
-                  className="absolute inset-x-0 -bottom-px h-[2px] bg-foreground rounded-full pointer-events-none"
-                />
-              ) : null}
             </TabsTrigger>
             <TabsTrigger
               value="discrepancy"
+              data-indicator-active={tab === "discrepancy" ? "true" : undefined}
               className="data-[state=active]:border-transparent"
             >
               Chênh lệch
@@ -302,17 +318,10 @@ export function Step2Workspace() {
                   {summary.discrepancyCount}
                 </span>
               ) : null}
-              {tab === "discrepancy" ? (
-                <motion.span
-                  layoutId="step2-tab-underline"
-                  transition={SPRING_TAB}
-                  aria-hidden="true"
-                  className="absolute inset-x-0 -bottom-px h-[2px] bg-foreground rounded-full pointer-events-none"
-                />
-              ) : null}
             </TabsTrigger>
             <TabsTrigger
               value="warnings"
+              data-indicator-active={tab === "warnings" ? "true" : undefined}
               className="data-[state=active]:border-transparent"
             >
               Cần kiểm tra
@@ -320,14 +329,6 @@ export function Step2Workspace() {
                 <span className="inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] text-[10px] font-semibold font-mono tabular-nums leading-none">
                   {summary.warningCount}
                 </span>
-              ) : null}
-              {tab === "warnings" ? (
-                <motion.span
-                  layoutId="step2-tab-underline"
-                  transition={SPRING_TAB}
-                  aria-hidden="true"
-                  className="absolute inset-x-0 -bottom-px h-[2px] bg-foreground rounded-full pointer-events-none"
-                />
               ) : null}
             </TabsTrigger>
           </TabsList>
@@ -346,11 +347,21 @@ export function Step2Workspace() {
 
         <TabsContent
           value="table"
-          className="flex-1 min-h-0 flex flex-col gap-2"
+          forceMount
+          data-tab-dir={tabDirAttr}
+          className="flex-1 min-h-0 flex flex-col gap-2 data-[state=inactive]:hidden"
         >
           {/* Compact Filter & Search Toolbar */}
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1 flex-wrap">
+            <div
+              ref={filterBarRef}
+              className="relative flex items-center gap-1 flex-wrap"
+            >
+              <span
+                aria-hidden="true"
+                style={filterPillStyle}
+                className="absolute top-0 left-0 rounded-md bg-foreground pointer-events-none"
+              />
               {(
                 [
                   ["all", "Tất cả", result.rows.length],
@@ -365,11 +376,12 @@ export function Step2Workspace() {
                 <button
                   key={mode}
                   type="button"
+                  data-indicator-active={filterMode === mode ? "true" : undefined}
                   onClick={() => setFilterMode(mode)}
                   className={cn(
-                    "h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 transition-[color,background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                    "relative z-10 h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 transition-[color,border-color,background-color] duration-[120ms] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                     filterMode === mode
-                      ? "bg-foreground text-background border-foreground"
+                      ? "text-background border-transparent"
                       : "bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/60",
                   )}
                 >
@@ -440,11 +452,19 @@ export function Step2Workspace() {
           />
         </TabsContent>
 
-        <TabsContent value="discrepancy" className="overflow-y-auto pb-4">
+        <TabsContent
+          value="discrepancy"
+          data-tab-dir={tabDirAttr}
+          className="overflow-y-auto pb-4"
+        >
           <DiscrepancyTab />
         </TabsContent>
 
-        <TabsContent value="warnings" className="overflow-y-auto pb-4">
+        <TabsContent
+          value="warnings"
+          data-tab-dir={tabDirAttr}
+          className="overflow-y-auto pb-4"
+        >
           <WarningsTab onJumpToRow={handleJumpToRow} />
         </TabsContent>
       </Tabs>

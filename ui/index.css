@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -107,6 +106,16 @@
   --scrollbar-track: #fafafa;
   --scrollbar-thumb: #d4d4d8;
   --scrollbar-thumb-hover: #a1a1aa;
+
+  /* Unified Motion Language — Linear × Raycast × macOS */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-pop: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --dur-instant: 90ms;
+  --dur-fast: 140ms;
+  --dur-base: 180ms;
+  --dur-collapse: 200ms;
 
   accent-color: var(--primary);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -298,100 +307,520 @@ main,
   }
 }
 
-/* High-craft Emil Kowalski / Geist micro-interaction keyframes */
-@keyframes cell-edit-pulse {
-  0% {
-    box-shadow: inset 3px 0 0 var(--override-accent), 0 0 0 0 rgba(244, 176, 132, 0.55);
-    transform: scale(1.03);
+/* Progressive physics-based spring easing for tiny tactile checkmarks/icons */
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --ease-pop: linear(
+      0,
+      0.06,
+      0.24,
+      0.56,
+      0.86,
+      1.04,
+      1.09,
+      1.05,
+      1.01,
+      0.995,
+      1
+    );
   }
-  100% {
-    box-shadow: inset 3px 0 0 var(--override-accent), 0 0 0 4px rgba(244, 176, 132, 0);
+}
+
+/* ==========================================================================
+   Unified Compositor Motion Primitives
+   ========================================================================== */
+
+@keyframes fstore-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fstore-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes fstore-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-step-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-step-backward {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-tab-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(6px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-tab-backward {
+  from {
+    opacity: 0;
+    transform: translate3d(-6px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-item-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-icon-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  to {
+    opacity: 1;
     transform: scale(1);
   }
 }
 
-@keyframes cell-revert-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
-    transform: scale(1.02);
+@keyframes fstore-num-in-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 70%, 0);
   }
-  100% {
-    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0);
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-num-out-up {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -70%, 0);
+  }
+}
+
+@keyframes fstore-num-in-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -70%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fstore-num-out-down {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 70%, 0);
+  }
+}
+
+/* Dialogs: use transform (not translate) so Tailwind v4 centering translate-x/y stays intact */
+@keyframes fstore-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fstore-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0) scale(0.985);
+  }
+}
+
+/* Popovers, Selects & Tooltips (all 4 sides) */
+@keyframes fstore-popover-in-top {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fstore-popover-in-bottom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fstore-popover-in-left {
+  from {
+    opacity: 0;
+    transform: translate3d(4px, 0, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fstore-popover-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(-4px, 0, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fstore-popover-out {
+  from {
+    opacity: 1;
     transform: scale(1);
   }
-}
-
-.animate-cell-edit {
-  animation: cell-edit-pulse 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.animate-cell-revert {
-  animation: cell-revert-pulse 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes dialog-overlay-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes dialog-overlay-out {
-  from {
-    opacity: 1;
-  }
   to {
     opacity: 0;
+    transform: scale(0.975);
   }
 }
 
-@keyframes dialog-content-in {
+/* Table cell feedback (background tint only — zero box-shadow spread repaint) */
+@keyframes fstore-cell-edit-flash {
   from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.97);
+    background-color: var(--override-bg-soft);
   }
   to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    background-color: var(--override-bg);
   }
 }
 
-@keyframes dialog-content-out {
+@keyframes fstore-cell-revert-flash {
   from {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    background-color: rgba(16, 185, 129, 0.14);
   }
   to {
-    opacity: 0;
-    transform: translateY(4px) scale(0.97);
+    background-color: transparent;
   }
 }
 
-[data-slot="dialog-overlay"][data-state="open"] {
-  animation: dialog-overlay-in 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+@keyframes fstore-metric-zero-glow {
+  0% {
+    background-color: rgba(16, 185, 129, 0.14);
+  }
+  100% {
+    background-color: transparent;
+  }
 }
 
-[data-slot="dialog-overlay"][data-state="closed"] {
-  animation: dialog-overlay-out 130ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+/* Theme View Transition: opaque old snapshot below, fading new snapshot above */
+html.theme-transitioning *,
+html.theme-transitioning *::before,
+html.theme-transitioning *::after {
+  transition: none !important;
 }
 
-[data-slot="dialog-content"][data-state="open"] {
-  animation: dialog-content-in 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+html[data-theme-transition]::view-transition-old(root) {
+  animation: none;
+  z-index: 1;
+  mix-blend-mode: normal;
 }
 
-[data-slot="dialog-content"][data-state="closed"] {
-  animation: dialog-content-out 130ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+html[data-theme-transition]::view-transition-new(root) {
+  animation: fstore-fade-in 165ms var(--ease-out) both;
+  z-index: 2;
+  mix-blend-mode: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  html[data-theme-transition]::view-transition-old(root),
+  html[data-theme-transition]::view-transition-new(root) {
+    animation: none !important;
+  }
+}
+
+/* Route, step, tab, item, icon & number utility classes */
+.motion-view-enter {
+  animation: fstore-view-enter 170ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 80ms ease-out both;
+  }
+}
+
+.motion-step-forward {
+  animation: fstore-step-forward 180ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 80ms ease-out both;
+  }
+}
+
+.motion-step-backward {
+  animation: fstore-step-backward 180ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 80ms ease-out both;
+  }
+}
+
+.motion-tab-forward,
+[data-slot="tabs-content"][data-state="active"][data-tab-dir="forward"] {
+  animation: fstore-tab-forward 150ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 75ms ease-out both;
+  }
+}
+
+.motion-tab-backward,
+[data-slot="tabs-content"][data-state="active"][data-tab-dir="backward"] {
+  animation: fstore-tab-backward 150ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 75ms ease-out both;
+  }
+}
+
+.motion-item-enter {
+  animation: fstore-item-enter 150ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 75ms ease-out both;
+  }
+}
+
+.motion-icon-pop {
+  animation: fstore-icon-pop 160ms var(--ease-pop) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 70ms ease-out both;
+  }
+}
+
+.motion-num-in-up {
+  animation: fstore-num-in-up 165ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+.motion-num-out-up {
+  animation: fstore-num-out-up 165ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    display: none;
+  }
+}
+
+.motion-num-in-down {
+  animation: fstore-num-in-down 165ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+.motion-num-out-down {
+  animation: fstore-num-out-down 165ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    display: none;
+  }
+}
+
+/* Native CSS Grid 0fr <-> 1fr collapse */
+.motion-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--dur-collapse) var(--ease-out),
+    opacity 150ms var(--ease-out);
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: opacity 80ms ease-out;
+  }
+}
+
+@starting-style {
+  .motion-collapse[data-state="open"]:not([data-mount-static="true"]) {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.motion-collapse[data-state="closed"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.motion-collapse > .motion-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Table edit/revert/zero-metric feedback */
+.animate-cell-edit {
+  animation: fstore-cell-edit-flash 260ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+.animate-cell-revert {
+  animation: fstore-cell-revert-flash 260ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+.animate-metric-zero {
+  animation: fstore-metric-zero-glow 380ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+/* Radix Dialog */
+[data-slot="dialog-overlay"][data-state="open"] {
+  animation: fstore-fade-in 160ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 80ms;
+  }
+}
+
+[data-slot="dialog-overlay"][data-state="closed"] {
+  animation: fstore-fade-out 110ms var(--ease-in) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 70ms;
+  }
+}
+
+[data-slot="dialog-content"][data-state="open"] {
+  animation: fstore-dialog-in 180ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 80ms ease-out both;
+  }
+}
+
+[data-slot="dialog-content"][data-state="closed"] {
+  animation: fstore-dialog-out 115ms var(--ease-in) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-out 70ms ease-out both;
+  }
+}
+
+/* Tooltips, Selects & Calendar Popover — all 4 sides */
+[data-slot="tooltip-content"][data-state="delayed-open"][data-side="top"],
+[data-slot="tooltip-content"][data-state="instant-open"][data-side="top"],
+[data-slot="select-content"][data-state="open"][data-side="top"],
+[data-slot="popover-content"][data-state="open"][data-side="top"] {
+  animation: fstore-popover-in-top 130ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 70ms ease-out both;
+  }
+}
+
+[data-slot="tooltip-content"][data-state="delayed-open"][data-side="bottom"],
+[data-slot="tooltip-content"][data-state="instant-open"][data-side="bottom"],
+[data-slot="select-content"][data-state="open"][data-side="bottom"],
+[data-slot="popover-content"][data-state="open"][data-side="bottom"] {
+  animation: fstore-popover-in-bottom 130ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 70ms ease-out both;
+  }
+}
+
+[data-slot="tooltip-content"][data-state="delayed-open"][data-side="left"],
+[data-slot="tooltip-content"][data-state="instant-open"][data-side="left"],
+[data-slot="select-content"][data-state="open"][data-side="left"],
+[data-slot="popover-content"][data-state="open"][data-side="left"] {
+  animation: fstore-popover-in-left 130ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 70ms ease-out both;
+  }
+}
+
+[data-slot="tooltip-content"][data-state="delayed-open"][data-side="right"],
+[data-slot="tooltip-content"][data-state="instant-open"][data-side="right"],
+[data-slot="select-content"][data-state="open"][data-side="right"],
+[data-slot="popover-content"][data-state="open"][data-side="right"] {
+  animation: fstore-popover-in-right 130ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 70ms ease-out both;
+  }
+}
+
+[data-slot="tooltip-content"][data-state="closed"],
+[data-slot="select-content"][data-state="closed"],
+[data-slot="popover-content"][data-state="closed"] {
+  animation: fstore-popover-out 90ms var(--ease-in) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-out 70ms ease-out both;
+  }
+}
+
+/* Checkbox indicator */
+[data-slot="checkbox-indicator"][data-state="checked"] {
+  animation: fstore-icon-pop 140ms var(--ease-pop) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fstore-fade-in 70ms ease-out both;
   }
 }

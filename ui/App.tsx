@@ -1,12 +1,11 @@
-import { useEffect } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef } from "react";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { UpdateDialog } from "@/components/updater/UpdateDialog";
 import { ConfigPage } from "@/features/config/ConfigPage";
 import { SessionHistoryPage } from "@/features/history/SessionHistoryPage";
 import { ReconcilePage } from "@/features/reconcile/ReconcilePage";
-import { TRANSITION_BASE } from "@/lib/motion";
+import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useNavigationStore } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -15,6 +14,12 @@ import { useUpdaterStore } from "@/store/useUpdaterStore";
 
 function App() {
   const activeRoute = useNavigationStore((s) => s.activeRoute);
+  const initialRouteRef = useRef(activeRoute);
+  const hasNavigatedRef = useRef(false);
+  if (activeRoute !== initialRouteRef.current) {
+    hasNavigatedRef.current = true;
+  }
+  const hasNavigated = hasNavigatedRef.current;
   const loadConfig = useConfigStore((s) => s.loadAll);
   const loadLatestDraft = useReconcileStore((s) => s.loadLatestDraft);
   const initThemeListener = useThemeStore((s) => s.initThemeListener);
@@ -45,20 +50,17 @@ function App() {
 
   return (
     <AppShell>
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={activeRoute}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4 }}
-          transition={TRANSITION_BASE}
-          className="flex-1 min-h-0 flex flex-col"
-        >
-          {activeRoute === "reconcile" ? <ReconcilePage /> : null}
-          {activeRoute === "config" ? <ConfigPage /> : null}
-          {activeRoute === "history" ? <SessionHistoryPage /> : null}
-        </motion.div>
-      </AnimatePresence>
+      <div
+        key={activeRoute}
+        className={cn(
+          "flex-1 min-h-0 flex flex-col",
+          hasNavigated && "motion-view-enter",
+        )}
+      >
+        {activeRoute === "reconcile" ? <ReconcilePage /> : null}
+        {activeRoute === "config" ? <ConfigPage /> : null}
+        {activeRoute === "history" ? <SessionHistoryPage /> : null}
+      </div>
       <UpdateDialog />
     </AppShell>
   );

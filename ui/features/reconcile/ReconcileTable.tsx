@@ -79,10 +79,11 @@ function EditableNumberCell({
     setPulseKind(null);
     window.requestAnimationFrame(() => {
       setPulseKind(kind);
+      // Safety fallback exceeding the 260ms CSS animation duration so it never clips mid-flight
       pulseTimerRef.current = window.setTimeout(() => {
         setPulseKind(null);
         pulseTimerRef.current = null;
-      }, 240);
+      }, 320);
     });
   };
 
@@ -188,9 +189,16 @@ function EditableNumberCell({
                 e.currentTarget.blur();
               }
             }}
+            onAnimationEnd={() => {
+              if (pulseTimerRef.current != null) {
+                window.clearTimeout(pulseTimerRef.current);
+                pulseTimerRef.current = null;
+              }
+              setPulseKind(null);
+            }}
             aria-label={label}
             className={cn(
-              "w-14 h-7 rounded-[5px] px-1.5 text-right text-xs font-mono tabular-nums border transition-[color,background-color,border-color,box-shadow] duration-100",
+              "w-14 h-7 rounded-[5px] px-1.5 text-right text-xs font-mono tabular-nums border transition-[border-color,background-color] duration-[90ms] ease-[var(--ease-out)]",
               isOverridden
                 ? "bg-[var(--override-bg)] border-[var(--override-border)] shadow-[inset_3px_0_0_var(--override-accent)] text-[var(--override-fg)] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/25"
                 : "bg-transparent border-transparent text-foreground hover:border-border hover:bg-background focus-visible:outline-none focus-visible:bg-card focus-visible:border-foreground focus-visible:ring-2 focus-visible:ring-foreground/20",
@@ -364,7 +372,7 @@ export function ReconcileTable({
                 >
                   <TableCell
                     className={cn(
-                      "sticky left-0 z-10 px-2.5 font-mono text-xs font-medium transition-colors duration-100",
+                      "sticky left-0 z-10 px-2.5 font-mono text-xs font-medium",
                       stickyCellBg,
                       isOverridden &&
                         "shadow-[inset_3px_0_0_var(--override-accent)]",
@@ -384,7 +392,7 @@ export function ReconcileTable({
 
                   <TableCell
                     className={cn(
-                      "sticky left-[108px] z-10 px-2.5 text-xs w-[248px] min-w-[248px] max-w-[248px] xl:w-[308px] xl:min-w-[308px] xl:max-w-[308px] border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)] transition-colors duration-100",
+                      "sticky left-[108px] z-10 px-2.5 text-xs w-[248px] min-w-[248px] max-w-[248px] xl:w-[308px] xl:min-w-[308px] xl:max-w-[308px] border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]",
                       stickyCellBg,
                     )}
                   >

@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -15,6 +14,7 @@ import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapse, PresenceList } from "@/components/ui/motion";
 import {
   Dialog,
   DialogContent,
@@ -31,7 +31,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { formatQty, sourceShortLabel } from "@/lib/format";
-import { TRANSITION_BASE } from "@/lib/motion";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
 import type { ValidationWarning } from "@/types/fstore";
@@ -53,6 +52,11 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
 
   const [aliasModalWarning, setAliasModalWarning] =
     useState<ValidationWarning | null>(null);
+  const lastWarningRef = useRef<ValidationWarning | null>(null);
+  if (aliasModalWarning) {
+    lastWarningRef.current = aliasModalWarning;
+  }
+  const displayWarning = aliasModalWarning ?? lastWarningRef.current;
   const [selectedTargetCode, setSelectedTargetCode] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -76,11 +80,11 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
 
   if (result.warnings.length === 0) {
     return (
-      <div className="rounded-lg border border-border bg-card py-14 text-center space-y-2">
+      <div className="motion-view-enter rounded-lg border border-border bg-card py-14 text-center space-y-2">
         <CheckCircle2
           strokeWidth={1.75}
           aria-hidden="true"
-          className="size-8 text-[var(--diff-ok-fg)] mx-auto"
+          className="size-8 text-[var(--diff-ok-fg)] mx-auto motion-icon-pop"
         />
         <div className="text-sm font-semibold text-foreground">
           Không có mục nào cần kiểm tra thêm
@@ -178,85 +182,169 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
   };
 
   return (
-    <div className="space-y-4">
-      {actionError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{actionError}</AlertDescription>
-        </Alert>
-      ) : null}
+    <div>
+      <Collapse open={Boolean(actionError)}>
+        <div className="pb-4">
+          <Alert variant="destructive">
+            <AlertDescription>{actionError}</AlertDescription>
+          </Alert>
+        </div>
+      </Collapse>
 
       {/* V0: Kitchen Loss guardrails */}
-      {v0Kitchen.length > 0 ? (
-        <section
-          aria-label="Cảnh báo phiếu hủy bếp"
-          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-surplus-fg)]"
-        >
-          <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <AlertTriangle
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="size-3.5 text-[var(--diff-surplus-fg)]"
-                />
-                Cảnh báo phiếu hủy bếp
-                <Badge variant="warning" className="font-mono tabular-nums">
-                  {v0Kitchen.length}
-                </Badge>
-              </h2>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Kiểm tra lại file xuất kho tổng hợp, số lượng hủy bếp và lý do trên từng phiếu.
-              </p>
+      <Collapse open={v0Kitchen.length > 0}>
+        <div className="pb-4">
+          <section
+            aria-label="Cảnh báo phiếu hủy bếp"
+            className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-surplus-fg)]"
+          >
+            <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <AlertTriangle
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-3.5 text-[var(--diff-surplus-fg)]"
+                  />
+                  Cảnh báo phiếu hủy bếp
+                  <Badge variant="warning" className="font-mono tabular-nums">
+                    {v0Kitchen.length}
+                  </Badge>
+                </h2>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Kiểm tra lại file xuất kho tổng hợp, số lượng hủy bếp và lý do trên từng phiếu.
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="divide-y divide-border">
-            <AnimatePresence initial={false}>
-            {v0Kitchen.map((w) => {
-              const badgeLabel =
-                w.kind === "MISSING_EXPORT_REPORT_FOR_KITCHEN_LOSS"
-                  ? "Thiếu file xuất kho"
-                  : w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT"
-                    ? "Hủy bếp vượt tổng xuất"
-                    : "Không phải hủy bếp";
-              const isError = w.severity === "ERROR";
-              return (
-                <motion.div
-                  key={w.id}
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={TRANSITION_BASE}
-                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40 transition-colors"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge
-                        variant={isError ? "destructive" : "warning"}
-                        className="text-[10px]"
+            <PresenceList
+              items={v0Kitchen}
+              getKey={(w) => w.id}
+              itemClassName="[&:last-child_.warning-row]:border-b-0"
+              renderItem={(w) => {
+                const badgeLabel =
+                  w.kind === "MISSING_EXPORT_REPORT_FOR_KITCHEN_LOSS"
+                    ? "Thiếu file xuất kho"
+                    : w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT"
+                      ? "Hủy bếp vượt tổng xuất"
+                      : "Không phải hủy bếp";
+                const isError = w.severity === "ERROR";
+                return (
+                  <div className="warning-row px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge
+                          variant={isError ? "destructive" : "warning"}
+                          className="text-[10px]"
+                        >
+                          {badgeLabel}
+                        </Badge>
+                        <span
+                          translate="no"
+                          className="font-mono text-xs font-semibold select-text"
+                        >
+                          {w.itemId}
+                        </span>
+                        <span className="text-xs text-muted-foreground select-text">
+                          {w.itemName}
+                        </span>
+                      </div>
+                      <p
+                        className={
+                          isError
+                            ? "text-xs text-[var(--diff-missing-fg)] select-text"
+                            : "text-xs text-[var(--diff-surplus-fg)] select-text"
+                        }
                       >
-                        {badgeLabel}
-                      </Badge>
-                      <span
-                        translate="no"
-                        className="font-mono text-xs font-semibold select-text"
-                      >
-                        {w.itemId}
-                      </span>
-                      <span className="text-xs text-muted-foreground select-text">
-                        {w.itemName}
-                      </span>
+                        {w.message}
+                      </p>
                     </div>
-                    <p
-                      className={
-                        isError
-                          ? "text-xs text-[var(--diff-missing-fg)] select-text"
-                          : "text-xs text-[var(--diff-surplus-fg)] select-text"
-                      }
-                    >
-                      {w.message}
-                    </p>
+                    {w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => onJumpToRow(w.itemId)}
+                      >
+                        <Search strokeWidth={1.75} aria-hidden="true" />
+                        Nhảy tới dòng
+                      </Button>
+                    ) : null}
                   </div>
-                  {w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT" ? (
+                );
+              }}
+            />
+          </section>
+        </div>
+      </Collapse>
+
+      {/* V1 */}
+      <Collapse open={v1.length > 0}>
+        <div className="pb-4">
+          <section
+            aria-label="Cảnh báo V1"
+            className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-missing-fg)]"
+          >
+            <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <AlertTriangle
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-3.5 text-[var(--diff-missing-fg)]"
+                  />
+                  Số lượng bất thường &amp; Trùng kiểm kê
+                  <Badge variant="destructive" className="font-mono tabular-nums">
+                    {v1.length}
+                  </Badge>
+                </h2>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Kiểm tra số lẻ, lỗi nhập sai định lượng hoặc dòng bị lặp trong
+                  file kiểm kê.
+                </p>
+              </div>
+            </div>
+            <PresenceList
+              items={v1}
+              getKey={(w) => w.id}
+              itemClassName="[&:last-child_.warning-row]:border-b-0"
+              renderItem={(w) => {
+                const row = result.rows.find((r) => r.itemId === w.itemId);
+                const isOverridden = Boolean(
+                  row && row.overriddenFields.length > 0,
+                );
+                return (
+                  <div className="warning-row px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge variant="destructive" className="text-[10px]">
+                          {w.kind === "BOM_ANOMALY"
+                            ? "Sai định lượng"
+                            : w.kind === "DUPLICATE_INVENTORY_ROW"
+                              ? "Trùng kiểm kê"
+                              : "Số lẻ"}
+                        </Badge>
+                        <span
+                          translate="no"
+                          className="font-mono text-xs font-semibold select-text"
+                        >
+                          {w.itemId}
+                        </span>
+                        <span className="text-xs text-muted-foreground select-text">
+                          {w.itemName}
+                        </span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {sourceShortLabel(w.source)}
+                        </Badge>
+                        {isOverridden ? (
+                          <Badge variant="secondary" className="text-[10px]">
+                            Đã sửa tay
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <p className="text-xs text-[var(--diff-missing-fg)] select-text">
+                        {w.message}
+                      </p>
+                    </div>
                     <Button
                       size="sm"
                       variant="outline"
@@ -266,379 +354,283 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                       <Search strokeWidth={1.75} aria-hidden="true" />
                       Nhảy tới dòng
                     </Button>
-                  ) : null}
-                </motion.div>
-              );
-            })}
-            </AnimatePresence>
-          </div>
-        </section>
-      ) : null}
+                  </div>
+                );
+              }}
+            />
+          </section>
+        </div>
+      </Collapse>
 
-      {/* V1 */}
-      {v1.length > 0 ? (
-        <section
-          aria-label="Cảnh báo V1"
-          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-missing-fg)]"
-        >
-          <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2">
-            <div>
+      {/* V2 */}
+      <Collapse open={v2.length > 0}>
+        <div className="pb-4">
+          <section
+            aria-label="Cảnh báo V2"
+            className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-surplus-fg)]"
+          >
+            <div className="px-4 py-2.5 border-b border-border">
               <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <AlertTriangle
                   strokeWidth={1.75}
                   aria-hidden="true"
-                  className="size-3.5 text-[var(--diff-missing-fg)]"
+                  className="size-3.5 text-[var(--diff-surplus-fg)]"
                 />
-                Số lượng bất thường &amp; Trùng kiểm kê
-                <Badge variant="destructive" className="font-mono tabular-nums">
-                  {v1.length}
+                Tên không khớp mã sản phẩm
+                <Badge variant="warning" className="font-mono tabular-nums">
+                  {v2.length}
                 </Badge>
               </h2>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                Kiểm tra số lẻ, lỗi nhập sai định lượng hoặc dòng bị lặp trong
-                file kiểm kê.
+                Cùng mã hàng nhưng tên trong báo cáo khác với danh mục (có thể do
+                chọn nhầm mã).
               </p>
             </div>
-          </div>
-          <div className="divide-y divide-border">
-            <AnimatePresence initial={false}>
-            {v1.map((w) => {
-              const row = result.rows.find((r) => r.itemId === w.itemId);
-              const isOverridden = Boolean(row && row.overriddenFields.length > 0);
-              return (
-              <motion.div
-                key={w.id}
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={TRANSITION_BASE}
-                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40 transition-colors"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge variant="destructive" className="text-[10px]">
-                      {w.kind === "BOM_ANOMALY"
-                        ? "Sai định lượng"
-                        : w.kind === "DUPLICATE_INVENTORY_ROW"
-                          ? "Trùng kiểm kê"
-                          : "Số lẻ"}
-                    </Badge>
-                    <span
-                      translate="no"
-                      className="font-mono text-xs font-semibold select-text"
-                    >
-                      {w.itemId}
-                    </span>
-                    <span className="text-xs text-muted-foreground select-text">
-                      {w.itemName}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {sourceShortLabel(w.source)}
-                    </Badge>
-                    {isOverridden ? (
-                      <Badge variant="secondary" className="text-[10px]">
-                        Đã sửa tay
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <p className="text-xs text-[var(--diff-missing-fg)] select-text">
-                    {w.message}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => onJumpToRow(w.itemId)}
-                >
-                  <Search strokeWidth={1.75} aria-hidden="true" />
-                  Nhảy tới dòng
-                </Button>
-              </motion.div>
-              );
-            })}
-            </AnimatePresence>
-          </div>
-        </section>
-      ) : null}
-
-      {/* V2 */}
-      {v2.length > 0 ? (
-        <section
-          aria-label="Cảnh báo V2"
-          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-surplus-fg)]"
-        >
-          <div className="px-4 py-2.5 border-b border-border">
-            <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <AlertTriangle
-                strokeWidth={1.75}
-                aria-hidden="true"
-                className="size-3.5 text-[var(--diff-surplus-fg)]"
-              />
-              Tên không khớp mã sản phẩm
-              <Badge variant="warning" className="font-mono tabular-nums">
-                {v2.length}
-              </Badge>
-            </h2>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Cùng mã hàng nhưng tên trong báo cáo khác với danh mục (có thể do
-              chọn nhầm mã).
-            </p>
-          </div>
-          <div className="divide-y divide-border">
-            <AnimatePresence initial={false}>
-            {v2.map((w) => (
-              <motion.div
-                key={w.id}
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={TRANSITION_BASE}
-                className="px-4 py-3 space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <span
-                      translate="no"
-                      className="font-mono text-xs font-semibold select-text"
-                    >
-                      {w.itemId}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {sourceShortLabel(w.source)}
-                    </Badge>
-                    {w.similarity != null ? (
-                      <Badge
-                        variant="secondary"
-                        className="text-[10px] font-mono tabular-nums"
+            <PresenceList
+              items={v2}
+              getKey={(w) => w.id}
+              itemClassName="[&:last-child_.warning-row]:border-b-0"
+              renderItem={(w) => (
+                <div className="warning-row px-4 py-3 border-b border-border space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span
+                        translate="no"
+                        className="font-mono text-xs font-semibold select-text"
                       >
-                        Giống {Math.round(w.similarity * 100)}%
+                        {w.itemId}
+                      </span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {sourceShortLabel(w.source)}
                       </Badge>
-                    ) : null}
+                      {w.similarity != null ? (
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] font-mono tabular-nums"
+                        >
+                          Giống {Math.round(w.similarity * 100)}%
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onJumpToRow(w.itemId)}
+                    >
+                      <Search strokeWidth={1.75} aria-hidden="true" />
+                      Xem dòng
+                    </Button>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onJumpToRow(w.itemId)}
-                  >
-                    <Search strokeWidth={1.75} aria-hidden="true" />
-                    Xem dòng
-                  </Button>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-md bg-background border border-border px-3 py-2">
+                      <div className="text-[10px] text-muted-foreground font-medium">
+                        Tên trong danh mục
+                      </div>
+                      <div className="font-medium mt-0.5 select-text">
+                        {w.masterName ?? "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-md bg-[var(--diff-surplus-bg)]/50 border border-[var(--diff-surplus-border)] px-3 py-2">
+                      <div className="text-[10px] text-[var(--diff-surplus-fg)] font-medium">
+                        Tên trong file {sourceShortLabel(w.source)}
+                      </div>
+                      <div className="font-medium text-foreground mt-0.5 select-text">
+                        {w.fileNameValue ?? w.itemName}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-md bg-background border border-border px-3 py-2">
-                    <div className="text-[10px] text-muted-foreground font-medium">
-                      Tên trong danh mục
-                    </div>
-                    <div className="font-medium mt-0.5 select-text">
-                      {w.masterName ?? "—"}
-                    </div>
-                  </div>
-                  <div className="rounded-md bg-[var(--diff-surplus-bg)]/50 border border-[var(--diff-surplus-border)] px-3 py-2">
-                    <div className="text-[10px] text-[var(--diff-surplus-fg)] font-medium">
-                      Tên trong file {sourceShortLabel(w.source)}
-                    </div>
-                    <div className="font-medium text-foreground mt-0.5 select-text">
-                      {w.fileNameValue ?? w.itemName}
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-            </AnimatePresence>
-          </div>
-        </section>
-      ) : null}
+              )}
+            />
+          </section>
+        </div>
+      </Collapse>
 
       {/* V3 Branch A */}
-      {v3Alias.length > 0 ? (
-        <section
-          aria-label="Cảnh báo V3 Nhánh A"
-          className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-foreground"
-        >
-          <div className="px-4 py-2.5 border-b border-border">
-            <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <Sparkles strokeWidth={1.75} aria-hidden="true" className="size-3.5" />
-              Gợi ý gộp mã trùng
-              <Badge variant="outline" className="font-mono tabular-nums">
-                {v3Alias.length}
-              </Badge>
-            </h2>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Tên gần giống một sản phẩm đang có trong danh mục. Gộp lại để tự
-              cộng chung số lượng.
-            </p>
-          </div>
-          <div className="divide-y divide-border">
-            <AnimatePresence initial={false}>
-            {v3Alias.map((w) => (
-              <motion.div
-                key={w.id}
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={TRANSITION_BASE}
-                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap text-xs">
-                    <span
-                      translate="no"
-                      className="font-mono font-semibold select-text"
-                    >
-                      {w.itemId}
-                    </span>
-                    <span className="text-muted-foreground select-text">
-                      {w.itemName}
-                    </span>
-                    <ArrowRight
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                      className="size-3.5 text-muted-foreground"
-                    />
-                    <span
-                      translate="no"
-                      className="font-mono font-semibold select-text"
-                    >
-                      {w.suggestedMasterCode}
-                    </span>
-                    <span className="font-medium text-foreground select-text">
-                      {w.suggestedMasterName}
-                    </span>
+      <Collapse open={v3Alias.length > 0}>
+        <div className="pb-4">
+          <section
+            aria-label="Cảnh báo V3 Nhánh A"
+            className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-foreground"
+          >
+            <div className="px-4 py-2.5 border-b border-border">
+              <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <Sparkles
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="size-3.5"
+                />
+                Gợi ý gộp mã trùng
+                <Badge variant="outline" className="font-mono tabular-nums">
+                  {v3Alias.length}
+                </Badge>
+              </h2>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Tên gần giống một sản phẩm đang có trong danh mục. Gộp lại để tự
+                cộng chung số lượng.
+              </p>
+            </div>
+            <PresenceList
+              items={v3Alias}
+              getKey={(w) => w.id}
+              itemClassName="[&:last-child_.warning-row]:border-b-0"
+              renderItem={(w) => (
+                <div className="warning-row px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
+                      <span
+                        translate="no"
+                        className="font-mono font-semibold select-text"
+                      >
+                        {w.itemId}
+                      </span>
+                      <span className="text-muted-foreground select-text">
+                        {w.itemName}
+                      </span>
+                      <ArrowRight
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="size-3.5 text-muted-foreground"
+                      />
+                      <span
+                        translate="no"
+                        className="font-mono font-semibold select-text"
+                      >
+                        {w.suggestedMasterCode}
+                      </span>
+                      <span className="font-medium text-foreground select-text">
+                        {w.suggestedMasterName}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
+                      {sourceShortLabel(w.source)}
+                      {w.quantity != null ? ` · SL ${formatQty(w.quantity)}` : ""}
+                      {w.similarity != null
+                        ? ` · Giống ${Math.round(w.similarity * 100)}%`
+                        : ""}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
-                    {sourceShortLabel(w.source)}
-                    {w.quantity != null ? ` · SL ${formatQty(w.quantity)}` : ""}
-                    {w.similarity != null
-                      ? ` · Giống ${Math.round(w.similarity * 100)}%`
-                      : ""}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      size="sm"
+                      disabled={isLoading || !w.suggestedMasterCode}
+                      onClick={() => {
+                        if (w.suggestedMasterCode) {
+                          void handleLinkAlias(
+                            w.itemId,
+                            w.suggestedMasterCode,
+                            w.itemName,
+                          );
+                        }
+                      }}
+                    >
+                      <GitMerge strokeWidth={1.75} aria-hidden="true" />
+                      Gộp mã &amp; Tính lại
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isLoading}
+                      onClick={() => void handleExcludeSku(w.itemId)}
+                    >
+                      <Ban strokeWidth={1.75} aria-hidden="true" />
+                      Bỏ qua mã này
+                    </Button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <Button
-                    size="sm"
-                    disabled={isLoading || !w.suggestedMasterCode}
-                    onClick={() => {
-                      if (w.suggestedMasterCode) {
-                        void handleLinkAlias(
-                          w.itemId,
-                          w.suggestedMasterCode,
-                          w.itemName,
-                        );
-                      }
-                    }}
-                  >
-                    <GitMerge strokeWidth={1.75} aria-hidden="true" />
-                    Gộp mã &amp; Tính lại
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isLoading}
-                    onClick={() => void handleExcludeSku(w.itemId)}
-                  >
-                    <Ban strokeWidth={1.75} aria-hidden="true" />
-                    Bỏ qua mã này
-                  </Button>
-                </div>
-              </motion.div>
-            ))}
-            </AnimatePresence>
-          </div>
-        </section>
-      ) : null}
+              )}
+            />
+          </section>
+        </div>
+      </Collapse>
 
       {/* V3 Branch B */}
-      {v3New.length > 0 ? (
-        <section
-          aria-label="Cảnh báo V3 Nhánh B"
-          className="rounded-lg border border-border bg-card overflow-hidden"
-        >
-          <div className="px-4 py-2.5 border-b border-border">
-            <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <PlusCircle
-                strokeWidth={1.75}
-                aria-hidden="true"
-                className="size-3.5"
-              />
-              Sản phẩm mới chưa có trong danh mục
-              <Badge variant="outline" className="font-mono tabular-nums">
-                {v3New.length}
-              </Badge>
-            </h2>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Bao gồm cả bánh chỉ xuất hiện lúc kiểm kê. Chọn thêm vào danh mục,
-              gộp vào mã khác hoặc bỏ qua.
-            </p>
-          </div>
-          <div className="divide-y divide-border">
-            <AnimatePresence initial={false}>
-            {v3New.map((w) => (
-              <motion.div
-                key={w.id}
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={TRANSITION_BASE}
-                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span
-                      translate="no"
-                      className="font-mono text-xs font-semibold select-text"
+      <Collapse open={v3New.length > 0}>
+        <div className="pb-4">
+          <section
+            aria-label="Cảnh báo V3 Nhánh B"
+            className="rounded-lg border border-border bg-card overflow-hidden"
+          >
+            <div className="px-4 py-2.5 border-b border-border">
+              <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <PlusCircle
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="size-3.5"
+                />
+                Sản phẩm mới chưa có trong danh mục
+                <Badge variant="outline" className="font-mono tabular-nums">
+                  {v3New.length}
+                </Badge>
+              </h2>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Bao gồm cả bánh chỉ xuất hiện lúc kiểm kê. Chọn thêm vào danh mục,
+                gộp vào mã khác hoặc bỏ qua.
+              </p>
+            </div>
+            <PresenceList
+              items={v3New}
+              getKey={(w) => w.id}
+              itemClassName="[&:last-child_.warning-row]:border-b-0"
+              renderItem={(w) => (
+                <div className="warning-row px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        translate="no"
+                        className="font-mono text-xs font-semibold select-text"
+                      >
+                        {w.itemId}
+                      </span>
+                      <span className="text-xs font-medium select-text">
+                        {w.itemName}
+                      </span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {sourceShortLabel(w.source)}
+                      </Badge>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
+                      SL: {w.quantity != null ? formatQty(w.quantity) : "—"} ·
+                      ĐVT: {w.unitId ?? "CAI"}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <Button
+                      size="sm"
+                      disabled={isLoading}
+                      onClick={() => void handleAddToMaster(w)}
                     >
-                      {w.itemId}
-                    </span>
-                    <span className="text-xs font-medium select-text">
-                      {w.itemName}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {sourceShortLabel(w.source)}
-                    </Badge>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
-                    SL: {w.quantity != null ? formatQty(w.quantity) : "—"} ·
-                    ĐVT: {w.unitId ?? "CAI"}
+                      <PlusCircle strokeWidth={1.75} aria-hidden="true" />
+                      Thêm vào danh mục
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setAliasModalWarning(w);
+                        setSelectedTargetCode("");
+                      }}
+                    >
+                      <GitMerge strokeWidth={1.75} aria-hidden="true" />
+                      Gộp vào mã khác
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="hover:text-destructive"
+                      disabled={isLoading}
+                      onClick={() => void handleExcludeSku(w.itemId)}
+                    >
+                      <Ban strokeWidth={1.75} aria-hidden="true" />
+                      Bỏ qua mã này
+                    </Button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                  <Button
-                    size="sm"
-                    disabled={isLoading}
-                    onClick={() => void handleAddToMaster(w)}
-                  >
-                    <PlusCircle strokeWidth={1.75} aria-hidden="true" />
-                    Thêm vào danh mục
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setAliasModalWarning(w);
-                      setSelectedTargetCode("");
-                    }}
-                  >
-                    <GitMerge strokeWidth={1.75} aria-hidden="true" />
-                    Gộp vào mã khác
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="hover:text-destructive"
-                    disabled={isLoading}
-                    onClick={() => void handleExcludeSku(w.itemId)}
-                  >
-                    <Ban strokeWidth={1.75} aria-hidden="true" />
-                    Bỏ qua mã này
-                  </Button>
-                </div>
-              </motion.div>
-            ))}
-            </AnimatePresence>
-          </div>
-        </section>
-      ) : null}
+              )}
+            />
+          </section>
+        </div>
+      </Collapse>
 
       {/* Manual Alias Dialog */}
       <Dialog
@@ -651,9 +643,9 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
             <DialogDescription>
               Cộng dồn số lượng của{" "}
               <strong translate="no" className="font-mono text-foreground">
-                {aliasModalWarning?.itemId}
+                {displayWarning?.itemId}
               </strong>{" "}
-              ({aliasModalWarning?.itemName}) vào một sản phẩm trong danh mục.
+              ({displayWarning?.itemName}) vào một sản phẩm trong danh mục.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5 py-1">

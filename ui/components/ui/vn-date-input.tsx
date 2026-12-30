@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 
+import { usePresence } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 interface VnDateInputProps {
@@ -93,6 +94,7 @@ export function VnDateInput({
 
   const rootRef = useRef<HTMLDivElement>(null);
   const skipBlurCommitRef = useRef(false);
+  const calendarPresence = usePresence(open, 95);
 
   useEffect(() => {
     setText(isoToVn(value));
@@ -251,11 +253,14 @@ export function VnDateInput({
         </button>
       </div>
 
-      {open ? (
+      {calendarPresence.mounted ? (
         <div
           role="dialog"
           aria-label="Lịch chọn ngày"
-          className="absolute left-0 top-full mt-1.5 z-50 w-[252px] rounded-lg border border-border bg-popover text-popover-foreground p-2.5 shadow-md overscroll-contain"
+          data-slot="popover-content"
+          data-side="bottom"
+          data-state={calendarPresence.state}
+          className="absolute left-0 top-full mt-1.5 z-50 w-[252px] rounded-lg border border-border bg-popover text-popover-foreground p-2.5 shadow-md overscroll-contain origin-top-left"
         >
           <div className="flex items-center justify-between mb-2">
             <button

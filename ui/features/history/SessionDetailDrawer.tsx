@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -57,10 +57,15 @@ export function SessionDetailDrawer({
 
   const hydrateFromDraft = useReconcileStore((s) => s.hydrateFromDraft);
   const setActiveRoute = useNavigationStore((s) => s.setActiveRoute);
+  const lastDetailRef = useRef<SessionDetail | null>(null);
+  if (detail) {
+    lastDetailRef.current = detail;
+  }
+  const activeDetail = detail ?? lastDetailRef.current;
 
-  if (!detail) return null;
+  if (!activeDetail) return null;
 
-  const { summary, lines, discrepancyLogs, isLatestFinalized } = detail;
+  const { summary, lines, discrepancyLogs, isLatestFinalized } = activeDetail;
 
   const handleReexport = async () => {
     setError(null);

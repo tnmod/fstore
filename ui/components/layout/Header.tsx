@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { motion } from "motion/react";
+import { useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
@@ -26,7 +25,7 @@ import {
 } from "@/components/ui/tooltip";
 import { VnDateInput } from "@/components/ui/vn-date-input";
 import { formatDateTimeVn } from "@/lib/format";
-import { SPRING_TAB, TRANSITION_FAST } from "@/lib/motion";
+import { useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useNavigationStore } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -55,6 +54,14 @@ export function Header() {
   const resetSession = useReconcileStore((s) => s.resetSession);
 
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const { containerRef: stepNavRef, indicatorStyle: stepPillStyle } =
+    useSlidingIndicator(activeRoute === "reconcile" ? step : null);
+  const prevStepRef = useRef(step);
+  const stepChangedRef = useRef(false);
+  if (step !== prevStepRef.current) {
+    stepChangedRef.current = true;
+    prevStepRef.current = step;
+  }
 
   const handleConfirmReset = () => {
     resetSession();
@@ -142,23 +149,30 @@ export function Header() {
         {/* Center: Inline 3-step Progress Indicator */}
         {activeRoute === "reconcile" ? (
           <nav
+            ref={stepNavRef}
             aria-label="Quy trình đối chiếu 3 bước"
-            className="hidden md:flex items-center gap-0.5 lg:gap-1 shrink-0"
+            className="relative hidden md:flex items-center gap-0.5 lg:gap-1 shrink-0"
           >
+            <span
+              aria-hidden="true"
+              style={stepPillStyle}
+              className="absolute top-0 left-0 rounded-md bg-muted pointer-events-none"
+            />
             {STEPS.map((s, idx) => {
               const isCurrent = step === s.id;
               const isDone = step > s.id;
               const clickable = s.id === 1 || Boolean(result);
 
               return (
-                <div key={s.id} className="flex items-center gap-1">
+                <div key={s.id} className="relative z-10 flex items-center gap-1">
                   <button
                     type="button"
                     disabled={!clickable}
+                    data-indicator-active={isCurrent ? "true" : undefined}
                     onClick={() => clickable && setStep(s.id)}
                     aria-current={isCurrent ? "step" : undefined}
                     className={cn(
-                      "relative inline-flex items-center gap-1.5 rounded-md px-1.5 lg:px-2 py-1 text-xs transition-[color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      "relative inline-flex items-center gap-1.5 rounded-md px-1.5 lg:px-2 py-1 text-xs transition-colors duration-[120ms] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                       isCurrent && "text-foreground font-medium",
                       isDone &&
                         !isCurrent &&
@@ -170,17 +184,9 @@ export function Header() {
                         "opacity-45 cursor-not-allowed hover:bg-transparent hover:text-muted-foreground",
                     )}
                   >
-                    {isCurrent ? (
-                      <motion.span
-                        layoutId="header-step-pill"
-                        transition={SPRING_TAB}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-md bg-muted pointer-events-none"
-                      />
-                    ) : null}
                     <span
                       className={cn(
-                        "relative z-10 size-4 rounded-full inline-flex items-center justify-center text-[10px] font-semibold tabular-nums leading-none transition-colors duration-150",
+                        "relative z-10 size-4 rounded-full inline-flex items-center justify-center text-[10px] font-semibold tabular-nums leading-none transition-colors duration-[120ms] ease-[var(--ease-out)]",
                         isCurrent && "bg-foreground text-background",
                         isDone &&
                           !isCurrent &&
@@ -190,23 +196,18 @@ export function Header() {
                           "border border-border text-muted-foreground bg-card",
                       )}
                     >
-                      <motion.span
-                        key={isDone ? "done" : s.id}
-                        initial={{ scale: 0.75, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={TRANSITION_FAST}
-                        className="inline-flex items-center justify-center"
-                      >
-                        {isDone ? (
-                          <Check
-                            strokeWidth={2.5}
-                            aria-hidden="true"
-                            className="size-2.5"
-                          />
-                        ) : (
-                          s.id
-                        )}
-                      </motion.span>
+                      {isDone ? (
+                        <Check
+                          strokeWidth={2.5}
+                          aria-hidden="true"
+                          className={cn(
+                            "size-2.5",
+                            stepChangedRef.current && "motion-icon-pop",
+                          )}
+                        />
+                      ) : (
+                        s.id
+                      )}
                     </span>
                     <span className="relative z-10 whitespace-nowrap">
                       {s.label}

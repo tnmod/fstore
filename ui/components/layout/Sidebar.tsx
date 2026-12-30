@@ -1,4 +1,3 @@
-import { motion } from "motion/react";
 import {
   AlertTriangle,
   ClipboardCheck,
@@ -20,7 +19,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { SPRING_TAB } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useNavigationStore, type AppRoute } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -83,121 +81,138 @@ export function Sidebar() {
     installStatus === "downloading" || installStatus === "installing";
   const isChecking = isLoadingList && !isUpdaterBusy;
 
+  const activeNavIndex = Math.max(
+    0,
+    ACTIVE_NAV_ITEMS.findIndex((item) => item.id === activeRoute),
+  );
+  const activeThemeIndex = Math.max(
+    0,
+    THEME_OPTIONS.findIndex((opt) => opt.id === theme),
+  );
+
   return (
     <aside
       className={cn(
-        "shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground flex flex-col transition-[width] duration-150 ease-out select-none",
+        "shrink-0 overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground flex flex-col select-none transition-[width] duration-[190ms] ease-[var(--ease-snappy)]",
         sidebarCollapsed ? "w-[60px]" : "w-[228px]",
       )}
     >
-      {/* Compact 48px Brand Header */}
-      <div
-        className={cn(
-          "h-12 shrink-0 flex items-center gap-2.5 border-b border-sidebar-border",
-          sidebarCollapsed ? "justify-center px-2" : "px-3.5",
-        )}
-      >
+      {/* Compact 48px Brand Header — F badge pinned at x=18px (exact center of 60px collapsed width) */}
+      <div className="h-12 shrink-0 flex items-center gap-2.5 border-b border-sidebar-border pl-[18px] pr-3 overflow-hidden">
         <div
           aria-hidden="true"
           className="size-6 rounded-md bg-foreground text-background flex items-center justify-center shrink-0 text-[11px] font-bold font-mono"
         >
           F
         </div>
-        {!sidebarCollapsed ? (
-          <span
-            translate="no"
-            className="font-semibold text-[13px] tracking-tight text-foreground"
-          >
-            fstore
-          </span>
-        ) : null}
+        <span
+          translate="no"
+          aria-hidden={sidebarCollapsed || undefined}
+          className={cn(
+            "font-semibold text-[13px] tracking-tight text-foreground whitespace-nowrap transition-opacity duration-[120ms] ease-[var(--ease-out)]",
+            sidebarCollapsed ? "opacity-0 pointer-events-none" : "opacity-100",
+          )}
+        >
+          fstore
+        </span>
       </div>
 
       {/* Navigation */}
       <nav
         aria-label="Điều hướng chính"
-        className="flex-1 px-2 py-2.5 space-y-0.5 overflow-y-auto overflow-x-hidden"
+        className="flex-1 px-2 py-2.5 overflow-y-auto overflow-x-hidden"
       >
-        {!sidebarCollapsed ? (
-          <div className="px-2 pb-1.5 text-[11px] font-medium text-muted-foreground">
-            Menu chính
-          </div>
-        ) : null}
+        <div
+          aria-hidden={sidebarCollapsed || undefined}
+          className={cn(
+            "px-2 pb-1.5 text-[11px] font-medium text-muted-foreground whitespace-nowrap transition-opacity duration-[120ms] ease-[var(--ease-out)]",
+            sidebarCollapsed ? "opacity-0 h-0 pb-0 overflow-hidden" : "opacity-100",
+          )}
+        >
+          Menu chính
+        </div>
 
-        {ACTIVE_NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeRoute === item.id;
-          const btn = (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveRoute(item.id)}
-              aria-current={isActive ? "page" : undefined}
-              className={cn(
-                "relative w-full text-left rounded-md flex items-center gap-2.5 transition-[color,background-color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
-                sidebarCollapsed
-                  ? "justify-center size-9 mx-auto p-0"
-                  : "h-8 px-2.5",
-                isActive
-                  ? "text-sidebar-active-foreground font-medium"
-                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-              )}
-            >
-              {isActive ? (
-                <motion.span
-                  layoutId="sidebar-nav-pill"
-                  transition={SPRING_TAB}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-md bg-sidebar-active border border-border pointer-events-none"
-                />
-              ) : null}
-              <Icon
-                strokeWidth={1.75}
-                aria-hidden="true"
+        <div className="relative space-y-0.5">
+          <span
+            aria-hidden="true"
+            style={{
+              transform: `translate3d(0, ${activeNavIndex * 34}px, 0)`,
+            }}
+            className="absolute inset-x-0 top-0 h-8 rounded-md bg-sidebar-active border border-border pointer-events-none transition-transform duration-[180ms] ease-[var(--ease-out)]"
+          />
+
+          {ACTIVE_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeRoute === item.id;
+            const btn = (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveRoute(item.id)}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "relative z-10 size-4 shrink-0",
-                  isActive ? "text-foreground" : "text-muted-foreground",
+                  "relative z-10 h-8 w-full pl-[14px] pr-2.5 text-left rounded-md flex items-center gap-2.5 overflow-hidden transition-[color,background-color] duration-[120ms] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                  isActive
+                    ? "text-sidebar-active-foreground font-medium"
+                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
                 )}
-              />
-              {!sidebarCollapsed ? (
-                <div className="relative z-10 min-w-0 flex-1 flex items-center justify-between gap-2">
-                  <span className="text-[13px] truncate">{item.label}</span>
+              >
+                <Icon
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className={cn(
+                    "size-4 shrink-0 transition-colors duration-[120ms] ease-[var(--ease-out)]",
+                    isActive ? "text-foreground" : "text-muted-foreground",
+                  )}
+                />
+                <div
+                  className={cn(
+                    "min-w-0 flex-1 flex items-center justify-between gap-2 transition-opacity duration-[120ms] ease-[var(--ease-out)]",
+                    sidebarCollapsed ? "opacity-0 pointer-events-none" : "opacity-100",
+                  )}
+                >
+                  <span className="text-[13px] truncate whitespace-nowrap">
+                    {item.label}
+                  </span>
                   {item.id === "reconcile" && discrepancyCount > 0 ? (
-                    <span className="inline-flex items-center justify-center h-4.5 min-w-4.5 px-1 rounded-full border border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] text-[10px] font-semibold tabular-nums leading-none">
+                    <span className="inline-flex items-center justify-center h-4.5 min-w-4.5 px-1 rounded-full border border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)] text-[var(--diff-missing-fg)] text-[10px] font-semibold tabular-nums leading-none shrink-0">
                       {discrepancyCount}
                     </span>
                   ) : null}
                 </div>
-              ) : item.id === "reconcile" && discrepancyCount > 0 ? (
-                <span
-                  aria-label={`${discrepancyCount} mã lệch`}
-                  className="z-10 absolute top-1 right-1 size-2 rounded-full bg-[#dc2626] ring-2 ring-sidebar"
-                />
-              ) : null}
-            </button>
-          );
-
-          if (sidebarCollapsed) {
-            return (
-              <Tooltip key={item.id}>
-                <TooltipTrigger asChild>{btn}</TooltipTrigger>
-                <TooltipContent side="right">
-                  {item.label}
-                  {item.id === "reconcile" && discrepancyCount > 0
-                    ? ` (${discrepancyCount} mã lệch)`
-                    : ""}
-                </TooltipContent>
-              </Tooltip>
+                {sidebarCollapsed &&
+                item.id === "reconcile" &&
+                discrepancyCount > 0 ? (
+                  <span
+                    aria-label={`${discrepancyCount} mã lệch`}
+                    className="absolute top-1 right-1 size-2 rounded-full bg-[#dc2626] ring-2 ring-sidebar"
+                  />
+                ) : null}
+              </button>
             );
-          }
-          return btn;
-        })}
+
+            if (sidebarCollapsed) {
+              return (
+                <Tooltip key={item.id}>
+                  <TooltipTrigger asChild>{btn}</TooltipTrigger>
+                  <TooltipContent side="right">
+                    {item.label}
+                    {item.id === "reconcile" && discrepancyCount > 0
+                      ? ` (${discrepancyCount} mã lệch)`
+                      : ""}
+                  </TooltipContent>
+                </Tooltip>
+              );
+            }
+            return btn;
+          })}
+        </div>
 
         {!sidebarCollapsed && warningCount > 0 && activeRoute !== "reconcile" ? (
           <button
             type="button"
             onClick={() => setActiveRoute("reconcile")}
-            className="w-full text-left mt-2 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-1.5 text-[11px] text-[var(--diff-surplus-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+            className="motion-item-enter w-full text-left mt-2 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-1.5 text-[11px] text-[var(--diff-surplus-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
           >
             Có <strong className="tabular-nums">{warningCount}</strong> mục cần
             kiểm tra.
@@ -206,59 +221,65 @@ export function Sidebar() {
 
         <Separator className="my-3 bg-sidebar-border" />
 
-        {!sidebarCollapsed ? (
-          <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-            Sắp tới
-          </div>
-        ) : null}
+        <div
+          aria-hidden={sidebarCollapsed || undefined}
+          className={cn(
+            "px-2 pb-1 text-[11px] font-medium text-muted-foreground whitespace-nowrap transition-opacity duration-[120ms] ease-[var(--ease-out)]",
+            sidebarCollapsed ? "opacity-0 h-0 pb-0 overflow-hidden" : "opacity-100",
+          )}
+        >
+          Sắp tới
+        </div>
 
-        {UPCOMING_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const node = (
-            <div
-              key={item.label}
-              aria-disabled="true"
-              className={cn(
-                "w-full rounded-md flex items-center text-muted-foreground/65 cursor-not-allowed",
-                sidebarCollapsed
-                  ? "justify-center size-8 mx-auto"
-                  : "h-7 px-2.5 justify-between gap-2",
-              )}
-              title="Sẽ triển khai ở phiên bản tiếp theo"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Icon
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0"
-                />
+        <div className="space-y-0.5">
+          {UPCOMING_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const node = (
+              <div
+                key={item.label}
+                aria-disabled="true"
+                className="h-7 w-full pl-[15px] pr-2.5 rounded-md flex items-center justify-between gap-2 text-muted-foreground/65 cursor-not-allowed overflow-hidden"
+                title="Sẽ triển khai ở phiên bản tiếp theo"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0"
+                  />
+                  <span
+                    className={cn(
+                      "text-xs truncate whitespace-nowrap transition-opacity duration-[120ms] ease-[var(--ease-out)]",
+                      sidebarCollapsed ? "opacity-0" : "opacity-100",
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                </div>
                 {!sidebarCollapsed ? (
-                  <span className="text-xs truncate">{item.label}</span>
+                  <Badge
+                    variant="outline"
+                    className="border-sidebar-border text-muted-foreground/70 font-mono text-[10px] px-1 py-0 h-4 shrink-0 font-normal"
+                  >
+                    {item.phase}
+                  </Badge>
                 ) : null}
               </div>
-              {!sidebarCollapsed ? (
-                <Badge
-                  variant="outline"
-                  className="border-sidebar-border text-muted-foreground/70 font-mono text-[10px] px-1 py-0 h-4 shrink-0 font-normal"
-                >
-                  {item.phase}
-                </Badge>
-              ) : null}
-            </div>
-          );
-
-          if (sidebarCollapsed) {
-            return (
-              <Tooltip key={item.label}>
-                <TooltipTrigger asChild>{node}</TooltipTrigger>
-                <TooltipContent side="right">
-                  {item.label} ({item.phase})
-                </TooltipContent>
-              </Tooltip>
             );
-          }
-          return node;
-        })}
+
+            if (sidebarCollapsed) {
+              return (
+                <Tooltip key={item.label}>
+                  <TooltipTrigger asChild>{node}</TooltipTrigger>
+                  <TooltipContent side="right">
+                    {item.label} ({item.phase})
+                  </TooltipContent>
+                </Tooltip>
+              );
+            }
+            return node;
+          })}
+        </div>
       </nav>
 
       {/* Compact Theme Switcher & Version Footer */}
@@ -268,8 +289,15 @@ export function Sidebar() {
             <div
               role="radiogroup"
               aria-label="Chọn giao diện"
-              className="grid grid-cols-3 gap-0.5 rounded-md bg-muted border border-border p-0.5"
+              className="relative grid grid-cols-3 rounded-md bg-muted border border-border p-0.5"
             >
+              <span
+                aria-hidden="true"
+                style={{
+                  transform: `translate3d(${activeThemeIndex * 100}%, 0, 0)`,
+                }}
+                className="absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-[5px] bg-card border border-border pointer-events-none transition-transform duration-[170ms] ease-[var(--ease-out)]"
+              />
               {THEME_OPTIONS.map((opt) => {
                 const Icon = opt.icon;
                 const active = theme === opt.id;
@@ -286,26 +314,18 @@ export function Sidebar() {
                         : `Giao diện ${opt.label}`
                     }
                     className={cn(
-                      "relative flex items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-medium transition-[color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      "relative z-10 flex items-center justify-center gap-1 rounded-[5px] py-1 text-[11px] font-medium transition-colors duration-[120ms] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 whitespace-nowrap",
                       active
                         ? "text-foreground"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {active ? (
-                      <motion.span
-                        layoutId="sidebar-theme-pill"
-                        transition={SPRING_TAB}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
-                      />
-                    ) : null}
                     <Icon
                       strokeWidth={1.75}
                       aria-hidden="true"
-                      className="relative z-10 size-3 shrink-0"
+                      className="size-3 shrink-0"
                     />
-                    <span className="relative z-10">{opt.label}</span>
+                    <span>{opt.label}</span>
                   </button>
                 );
               })}

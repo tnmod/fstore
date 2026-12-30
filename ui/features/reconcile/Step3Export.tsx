@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -15,6 +14,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Collapse } from "@/components/ui/motion";
 import {
   Select,
   SelectContent,
@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { extractErrorMessage, formatDateVn, getFileName } from "@/lib/format";
-import { SPRING_TAB, TRANSITION_BASE, TRANSITION_FAST } from "@/lib/motion";
+import { useSlidingIndicator } from "@/lib/motion";
 import { api, pickExcelFiles, pickSaveExcelPath } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/store/useConfigStore";
@@ -81,6 +81,8 @@ export function Step3Export() {
   );
   const [existingDatePolicy, setExistingDatePolicy] =
     useState<ExistingDatePolicy>("overwrite");
+  const { containerRef: policyTrackRef, indicatorStyle: policyPillStyle } =
+    useSlidingIndicator(existingDatePolicy);
   const [writeNoteLech, setWriteNoteLech] = useState(true);
   const [allowOverwriteSource, setAllowOverwriteSource] = useState(false);
   const [outputPath, setOutputPath] = useState("");
@@ -259,63 +261,69 @@ export function Step3Export() {
 
   return (
     <div className="space-y-4 max-w-5xl mx-auto w-full">
-      {error ? (
-        <Alert variant="destructive">
-          <AlertCircle strokeWidth={1.75} aria-hidden="true" />
-          <AlertTitle>Không thể xuất dữ liệu</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      <Collapse open={Boolean(error)}>
+        <div className="pb-0.5">
+          <Alert variant="destructive">
+            <AlertCircle strokeWidth={1.75} aria-hidden="true" />
+            <AlertTitle>Không thể xuất dữ liệu</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        </div>
+      </Collapse>
 
-      {lastExportResult ? (
-        <Alert variant="success">
-          <CheckCircle2 strokeWidth={1.75} aria-hidden="true" />
-          <AlertTitle>Đã lưu và xuất Excel thành công</AlertTitle>
-          <AlertDescription className="w-full space-y-2 mt-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-              <div>
-                <strong>File đã lưu:</strong>{" "}
-                <span className="font-mono break-all select-text">
-                  {lastExportResult.outputPath}
-                </span>
+      <Collapse open={Boolean(lastExportResult)}>
+        <div className="pb-0.5">
+          <Alert variant="success">
+            <CheckCircle2 strokeWidth={1.75} aria-hidden="true" />
+            <AlertTitle>Đã lưu và xuất Excel thành công</AlertTitle>
+            <AlertDescription className="w-full space-y-2 mt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                <div>
+                  <strong>File đã lưu:</strong>{" "}
+                  <span className="font-mono break-all select-text">
+                    {lastExportResult?.outputPath}
+                  </span>
+                </div>
+                <div>
+                  <strong>Trang / Vùng ghi:</strong>{" "}
+                  {lastExportResult?.sheetName}{" "}
+                  <span className="font-mono">
+                    ({lastExportResult?.writtenColRange})
+                  </span>
+                </div>
+                <div>
+                  <strong>Ghi chú lệch đã ghi:</strong>{" "}
+                  <span className="font-mono tabular-nums">
+                    {lastExportResult?.noteRowsWritten}
+                  </span>
+                </div>
+                <div>
+                  <strong>Sản phẩm mới thêm:</strong>{" "}
+                  <span className="font-mono tabular-nums">
+                    {lastExportResult?.newMasterRowsAdded}
+                  </span>
+                </div>
               </div>
-              <div>
-                <strong>Trang / Vùng ghi:</strong> {lastExportResult.sheetName}{" "}
-                <span className="font-mono">
-                  ({lastExportResult.writtenColRange})
-                </span>
-              </div>
-              <div>
-                <strong>Ghi chú lệch đã ghi:</strong>{" "}
-                <span className="font-mono tabular-nums">
-                  {lastExportResult.noteRowsWritten}
-                </span>
-              </div>
-              <div>
-                <strong>Sản phẩm mới thêm:</strong>{" "}
-                <span className="font-mono tabular-nums">
-                  {lastExportResult.newMasterRowsAdded}
-                </span>
-              </div>
-            </div>
-            {lastExportResult.warnings.length > 0 ? (
-              <div className="rounded-md bg-[var(--diff-surplus-bg)] border border-[var(--diff-surplus-border)] px-2.5 py-1.5 text-xs text-[var(--diff-surplus-fg)]">
-                {lastExportResult.warnings.join(" · ")}
-              </div>
-            ) : null}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                void api.revealInExplorer(lastExportResult.outputPath)
-              }
-            >
-              <FolderOpen strokeWidth={1.75} aria-hidden="true" />
-              Mở thư mục chứa file
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : null}
+              {lastExportResult && lastExportResult.warnings.length > 0 ? (
+                <div className="rounded-md bg-[var(--diff-surplus-bg)] border border-[var(--diff-surplus-border)] px-2.5 py-1.5 text-xs text-[var(--diff-surplus-fg)]">
+                  {lastExportResult.warnings.join(" · ")}
+                </div>
+              ) : null}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  lastExportResult &&
+                  void api.revealInExplorer(lastExportResult.outputPath)
+                }
+              >
+                <FolderOpen strokeWidth={1.75} aria-hidden="true" />
+                Mở thư mục chứa file
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </div>
+      </Collapse>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left: Mode Selector & Options */}
@@ -380,12 +388,7 @@ export function Step3Export() {
                       )}
                     >
                       {active ? (
-                        <motion.span
-                          initial={{ scale: 0.4, opacity: 0 }}
-                          animate={{ scale: 1, opacity: 1 }}
-                          transition={TRANSITION_FAST}
-                          className="size-2 rounded-full bg-foreground"
-                        />
+                        <span className="size-2 rounded-full bg-foreground motion-icon-pop" />
                       ) : null}
                     </span>
                   </div>
@@ -397,16 +400,8 @@ export function Step3Export() {
             })}
           </div>
 
-          <AnimatePresence initial={false}>
-          {exportMode === "modeAAppend" ? (
-            <motion.div
-              key="mode-a-options"
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={TRANSITION_BASE}
-              className="space-y-3 pt-3 border-t border-border"
-            >
+          <Collapse open={exportMode === "modeAAppend"}>
+            <div className="space-y-3 pt-3 border-t border-border">
               {isCrossMonthMaster ? (
                 <Alert variant="warning">
                   <AlertCircle strokeWidth={1.75} aria-hidden="true" />
@@ -492,53 +487,49 @@ export function Step3Export() {
                   đã có trong file tháng
                 </div>
                 <div
+                  ref={policyTrackRef}
                   role="radiogroup"
                   aria-label="Cách xử lý khi ngày đã có trong file tháng"
-                  className="inline-flex items-center gap-0.5 p-0.5 rounded-md border border-border bg-muted"
+                  className="relative inline-flex items-center gap-0.5 p-0.5 rounded-md border border-border bg-muted"
                 >
+                  <span
+                    aria-hidden="true"
+                    style={policyPillStyle}
+                    className="absolute top-0 left-0 rounded-[5px] bg-card border border-border pointer-events-none"
+                  />
                   <button
                     type="button"
                     role="radio"
+                    data-indicator-active={
+                      existingDatePolicy === "overwrite" ? "true" : undefined
+                    }
                     aria-checked={existingDatePolicy === "overwrite"}
                     onClick={() => setExistingDatePolicy("overwrite")}
                     className={cn(
-                      "relative px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      "relative z-10 px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors duration-[120ms] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                       existingDatePolicy === "overwrite"
                         ? "text-foreground"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {existingDatePolicy === "overwrite" ? (
-                      <motion.span
-                        layoutId="step3-date-policy-pill"
-                        transition={SPRING_TAB}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
-                      />
-                    ) : null}
-                    <span className="relative z-10">Ghi đè ngày cũ</span>
+                    Ghi đè ngày cũ
                   </button>
                   <button
                     type="button"
                     role="radio"
+                    data-indicator-active={
+                      existingDatePolicy === "appendNew" ? "true" : undefined
+                    }
                     aria-checked={existingDatePolicy === "appendNew"}
                     onClick={() => setExistingDatePolicy("appendNew")}
                     className={cn(
-                      "relative px-2.5 py-1 rounded-[5px] text-xs font-medium transition-[color] duration-150 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                      "relative z-10 px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors duration-[120ms] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                       existingDatePolicy === "appendNew"
                         ? "text-foreground"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {existingDatePolicy === "appendNew" ? (
-                      <motion.span
-                        layoutId="step3-date-policy-pill"
-                        transition={SPRING_TAB}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-[5px] bg-card border border-border pointer-events-none"
-                      />
-                    ) : null}
-                    <span className="relative z-10">Thêm cột ngày mới</span>
+                    Thêm cột ngày mới
                   </button>
                 </div>
               </div>
@@ -554,9 +545,8 @@ export function Step3Export() {
                   sao mới để an toàn).
                 </span>
               </label>
-            </motion.div>
-          ) : null}
-          </AnimatePresence>
+            </div>
+          </Collapse>
 
           <div className="pt-3 border-t border-border space-y-3">
             <label className="flex items-start gap-2 text-xs text-muted-foreground">

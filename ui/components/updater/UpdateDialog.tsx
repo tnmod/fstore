@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -25,7 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { TRANSITION_FAST } from "@/lib/motion";
+import { Collapse } from "@/components/ui/motion";
 import { cn } from "@/lib/utils";
 import {
   formatMb,
@@ -216,7 +215,7 @@ export function UpdateDialog() {
               {showUpToDateCheck && !isLoadingList ? (
                 <Check
                   strokeWidth={2}
-                  className="size-3.5 animate-in zoom-in-75 duration-150"
+                  className="size-3.5 motion-icon-pop"
                 />
               ) : (
                 <RefreshCw
@@ -229,7 +228,7 @@ export function UpdateDialog() {
         </DialogHeader>
 
         {/* Active download/install banner */}
-        {isBusy ? (
+        <Collapse open={isBusy}>
           <div
             aria-live="polite"
             className="rounded-md border border-border bg-muted/40 px-3 py-2.5 space-y-2"
@@ -253,10 +252,14 @@ export function UpdateDialog() {
               <div
                 className={
                   percent != null
-                    ? "h-full bg-foreground transition-[width] duration-150 ease-out"
+                    ? "h-full bg-foreground origin-left transition-transform duration-[150ms] ease-[var(--ease-out)]"
                     : "h-full w-1/3 bg-foreground animate-pulse"
                 }
-                style={percent != null ? { width: `${percent}%` } : undefined}
+                style={
+                  percent != null
+                    ? { transform: `scaleX(${percent / 100})` }
+                    : undefined
+                }
               />
             </div>
             <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
@@ -268,7 +271,7 @@ export function UpdateDialog() {
               đến khi ứng dụng tự khởi động lại.
             </p>
           </div>
-        ) : null}
+        </Collapse>
 
         {installStatus === "error" && installError ? (
           <Alert variant="destructive">
@@ -444,66 +447,48 @@ export function UpdateDialog() {
                   </div>
 
                   {/* Inline Downgrade Confirmation */}
-                  <AnimatePresence initial={false}>
-                    {isConfirming && !isBusy ? (
-                      <motion.div
-                        key={`confirm-${item.version}`}
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
-                        transition={TRANSITION_FAST}
-                        className="mx-3 mb-2.5 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-2 flex items-center justify-between gap-2"
-                      >
-                        <span className="text-[11px] text-[var(--diff-surplus-fg)] leading-snug">
-                          Sao lưu dữ liệu và hạ cấp xuống{" "}
-                          <strong className="font-mono tabular-nums">
-                            v{item.version}
-                          </strong>
-                          ?
-                        </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-6 px-2 text-[11px]"
-                            onClick={() => setConfirmDowngradeVersion(null)}
-                          >
-                            Hủy
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="h-6 px-2 text-[11px]"
-                            onClick={() => {
-                              setConfirmDowngradeVersion(null);
-                              void installRelease(item);
-                            }}
-                          >
-                            Xác nhận
-                          </Button>
-                        </div>
-                      </motion.div>
-                    ) : null}
-                  </AnimatePresence>
+                  <Collapse open={isConfirming && !isBusy}>
+                    <div className="mx-3 mb-2.5 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--diff-surplus-fg)] leading-snug">
+                        Sao lưu dữ liệu và hạ cấp xuống{" "}
+                        <strong className="font-mono tabular-nums">
+                          v{item.version}
+                        </strong>
+                        ?
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() => setConfirmDowngradeVersion(null)}
+                        >
+                          Hủy
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() => {
+                            setConfirmDowngradeVersion(null);
+                            void installRelease(item);
+                          }}
+                        >
+                          Xác nhận
+                        </Button>
+                      </div>
+                    </div>
+                  </Collapse>
 
                   {/* Expandable Release Notes */}
-                  <AnimatePresence initial={false}>
-                    {isExpanded ? (
-                      <motion.div
-                        key={`notes-${item.version}`}
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
-                        transition={TRANSITION_FAST}
-                        className="border-t border-border px-3 py-2 bg-muted/20 text-[11px] text-foreground whitespace-pre-wrap leading-relaxed select-text"
-                      >
-                        {hasNotes
-                          ? item.body.trim()
-                          : "Cải thiện hiệu năng và sửa một số lỗi nhỏ."}
-                      </motion.div>
-                    ) : null}
-                  </AnimatePresence>
+                  <Collapse open={isExpanded}>
+                    <div className="border-t border-border px-3 py-2 bg-muted/20 text-[11px] text-foreground whitespace-pre-wrap leading-relaxed select-text">
+                      {hasNotes
+                        ? item.body.trim()
+                        : "Cải thiện hiệu năng và sửa một số lỗi nhỏ."}
+                    </div>
+                  </Collapse>
                 </div>
               );
             })}
