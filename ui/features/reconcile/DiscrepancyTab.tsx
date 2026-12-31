@@ -19,7 +19,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { DISCREPANCY_REASON_OPTIONS, formatDiff } from "@/lib/format";
+import {
+  DISCREPANCY_REASON_OPTIONS,
+  formatDiff,
+  formatProductGroupVn,
+} from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
 
@@ -102,16 +106,16 @@ export function DiscrepancyTab() {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <Badge variant="outline" className="text-[10px]">
-                        {p.productGroup}
+                        {formatProductGroupVn(p.productGroup)}
                       </Badge>
                       {p.isExactOffset ? (
                         <Badge variant="secondary" className="text-[10px]">
-                          Đối xứng chuẩn
+                          Lệch bù trừ ±
                         </Badge>
                       ) : null}
                     </div>
                     <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
-                      Độ khớp: {p.score} điểm
+                      Khả năng trùng: {p.score} điểm
                     </span>
                   </div>
 
@@ -234,7 +238,9 @@ export function DiscrepancyTab() {
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-28">Mã hàng</TableHead>
               <TableHead className="min-w-44">Tên bánh</TableHead>
-              <TableHead className="w-20 text-right">Chênh lệch</TableHead>
+              <TableHead className="w-36 text-right">
+                Chênh lệch (+ thiếu / − dư)
+              </TableHead>
               <TableHead className="w-40">Lý do</TableHead>
               <TableHead className="w-28">Mã đi kèm</TableHead>
               <TableHead className="min-w-52">Ghi chú</TableHead>

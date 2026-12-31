@@ -94,6 +94,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         conn.execute_batch(include_str!("schema.sql"))?;
         Self::migrate_reconciliation_lines_columns(&conn)?;
+        Self::migrate_reconciliation_sessions_columns(&conn)?;
         Self::sync_app_meta(&conn)?;
         Ok(())
     }
@@ -250,6 +251,21 @@ impl Database {
             if !existing.contains(col) {
                 conn.execute(sql, [])?;
             }
+        }
+        Ok(())
+    }
+
+    fn migrate_reconciliation_sessions_columns(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(reconciliation_sessions)")?;
+        let existing: std::collections::HashSet<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+        if !existing.contains("prev_source_date") {
+            conn.execute(
+                "ALTER TABLE reconciliation_sessions ADD COLUMN prev_source_date TEXT",
+                [],
+            )?;
         }
         Ok(())
     }
@@ -601,6 +617,7 @@ impl Database {
         source_mode: SourceMode,
         source_workbook_path: Option<&str>,
         source_sheet_name: Option<&str>,
+        prev_source_date: Option<&str>,
         output_excel_path: Option<&str>,
         lines: &[ReconciliationRow],
         discrepancy_logs: &[DiscrepancyLogInput],
@@ -622,14 +639,15 @@ impl Database {
         tx.execute(
             "INSERT INTO reconciliation_sessions
                (reconcile_date, store_name, source_mode, source_workbook_path, source_sheet_name,
-                output_excel_path, total_items, matched_count, discrepancy_count, status, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'FINALIZED', datetime('now'))",
+                prev_source_date, output_excel_path, total_items, matched_count, discrepancy_count, status, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'FINALIZED', datetime('now'))",
             params![
                 reconcile_date,
                 store_name,
                 source_mode_to_str(source_mode),
                 source_workbook_path,
                 source_sheet_name,
+                prev_source_date,
                 output_excel_path,
                 total,
                 matched,
@@ -750,11 +768,16 @@ impl Database {
     pub fn list_finalized_sessions(&self) -> Result<Vec<SessionSummary>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let mut stmt = conn.prepare(
-            "SELECT id, reconcile_date, store_name, source_mode, source_workbook_path, source_sheet_name,
-                    output_excel_path, total_items, matched_count, discrepancy_count, status, created_at
-             FROM reconciliation_sessions
-             WHERE status = 'FINALIZED'
-             ORDER BY reconcile_date DESC, id DESC",
+            "SELECT s.id, s.reconcile_date, s.store_name, s.source_mode, s.source_workbook_path, s.source_sheet_name,
+                    s.output_excel_path, s.total_items, s.matched_count, s.discrepancy_count, s.status, s.created_at,
+                    s.prev_source_date,
+                    (SELECT COUNT(*) FROM reconciliation_lines l
+                     WHERE l.session_id = s.id
+                       AND l.overridden_fields_json IS NOT NULL
+                       AND TRIM(l.overridden_fields_json) NOT IN ('', '[]')) AS overridden_count
+             FROM reconciliation_sessions s
+             WHERE s.status = 'FINALIZED'
+             ORDER BY s.reconcile_date DESC, s.id DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             let mode_s: String = row.get(3)?;
@@ -769,6 +792,8 @@ impl Database {
                 total_items: row.get::<_, i64>(7)? as usize,
                 matched_count: row.get::<_, i64>(8)? as usize,
                 discrepancy_count: row.get::<_, i64>(9)? as usize,
+                prev_source_date: row.get(12)?,
+                overridden_count: row.get::<_, i64>(13)? as usize,
                 status: row.get(10)?,
                 created_at: row.get(11)?,
             })
@@ -780,9 +805,14 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
         let summary = conn
             .query_row(
-                "SELECT id, reconcile_date, store_name, source_mode, source_workbook_path, source_sheet_name,
-                        output_excel_path, total_items, matched_count, discrepancy_count, status, created_at
-                 FROM reconciliation_sessions WHERE id = ?1",
+                "SELECT s.id, s.reconcile_date, s.store_name, s.source_mode, s.source_workbook_path, s.source_sheet_name,
+                        s.output_excel_path, s.total_items, s.matched_count, s.discrepancy_count, s.status, s.created_at,
+                        s.prev_source_date,
+                        (SELECT COUNT(*) FROM reconciliation_lines l
+                         WHERE l.session_id = s.id
+                           AND l.overridden_fields_json IS NOT NULL
+                           AND TRIM(l.overridden_fields_json) NOT IN ('', '[]')) AS overridden_count
+                 FROM reconciliation_sessions s WHERE s.id = ?1",
                 params![session_id],
                 |row| {
                     let mode_s: String = row.get(3)?;
@@ -797,6 +827,8 @@ impl Database {
                         total_items: row.get::<_, i64>(7)? as usize,
                         matched_count: row.get::<_, i64>(8)? as usize,
                         discrepancy_count: row.get::<_, i64>(9)? as usize,
+                        prev_source_date: row.get(12)?,
+                        overridden_count: row.get::<_, i64>(13)? as usize,
                         status: row.get(10)?,
                         created_at: row.get(11)?,
                     })
@@ -981,7 +1013,7 @@ impl Database {
                     .count(),
                 warning_count: 0,
                 excluded_count: 0,
-                prev_source_date: None,
+                prev_source_date: detail.summary.prev_source_date.clone(),
                 date_gap_warning: None,
             },
             rows: detail.lines,
@@ -1172,6 +1204,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
                 &[row],
                 &[],
                 false,
@@ -1207,6 +1240,7 @@ mod tests {
             SourceMode::Excel,
             Some("test.xlsx"),
             Some("THÁNG 12"),
+            Some("2026-12-27"),
             Some("out.xlsx"),
             &lines,
             &logs,
@@ -1227,6 +1261,7 @@ mod tests {
             SourceMode::Excel,
             Some("test.xlsx"),
             Some("THÁNG 12"),
+            Some("2026-12-27"),
             Some("out2.xlsx"),
             &lines,
             &logs,
@@ -1246,6 +1281,7 @@ mod tests {
             "2026-12-26",
             "fstore",
             SourceMode::Sqlite,
+            None,
             None,
             None,
             None,

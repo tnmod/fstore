@@ -55,6 +55,28 @@ pub fn run_reconciliation_service(
 
             if let Some(blk) = preview.day_blocks.iter().find(|b| b.start_col == prev_col) {
                 prev_source_date = blk.date.clone();
+                if let (Some(ref pdate), Ok(rec_d)) = (
+                    &blk.date,
+                    NaiveDate::parse_from_str(&req.reconcile_date, "%Y-%m-%d"),
+                ) {
+                    if let Ok(prev_d) = NaiveDate::parse_from_str(pdate, "%Y-%m-%d") {
+                        let gap = (rec_d - prev_d).num_days();
+                        if gap <= 0 {
+                            date_gap_warning = Some(format!(
+                                "Cột tồn đầu trong file tổng tháng là ngày {} (cùng ngày hoặc sau ngày đối chiếu {}). Vui lòng kiểm tra lại bộ file ngày hoặc cột tồn đầu.",
+                                prev_d.format("%d/%m/%Y"),
+                                rec_d.format("%d/%m/%Y")
+                            ));
+                        } else if gap > 1 {
+                            date_gap_warning = Some(format!(
+                                "Cột tồn đầu trong file tổng tháng là ngày {} (cách {} ngày so với {}). Vui lòng kiểm tra kỹ trước khi chốt.",
+                                prev_d.format("%d/%m/%Y"),
+                                gap,
+                                rec_d.format("%d/%m/%Y")
+                            ));
+                        }
+                    }
+                }
             }
 
             let sheet_rows = read_master_sheet(Path::new(wb_path), sheet, prev_col)
@@ -328,6 +350,7 @@ pub fn finalize_and_export_service(
             req.source_mode,
             req.source_workbook_path.as_deref(),
             req.source_sheet_name.as_deref(),
+            opts.prev_date_label.as_deref(),
             Some(&export_res.output_path),
             &req.rows,
             &req.discrepancy_logs,
@@ -480,6 +503,58 @@ mod tests {
     }
 
     #[test]
+    fn test_prev_source_date_and_overridden_count_persist_across_reopen_and_reexport() {
+        let db = Database::open_in_memory().unwrap();
+        let out1 = std::env::temp_dir().join("fstore_test_prev_date_1.xlsx");
+        let mut r = dummy_row("VN102416", "RED BEAN MOCHI MATCHA", 0.0);
+        r.nhap_raw = 0.0;
+        r.nhap_final = 4.0;
+        r.closing_raw = 0.0;
+        r.closing_final = 3.0;
+        r.overridden_fields = vec!["nhap".to_string(), "closingStock".to_string()];
+        r.override_reason = Some("Lỗi BOM xuất kho 48,000".to_string());
+
+        let res = finalize_and_export_service(
+            &db,
+            FinalizeExportRequest {
+                reconcile_date: "2026-12-25".to_string(),
+                store_name: "fstore".to_string(),
+                source_mode: SourceMode::Sqlite,
+                source_workbook_path: None,
+                source_sheet_name: None,
+                rows: vec![r],
+                discrepancy_logs: Vec::new(),
+                export_options: ExportOptions {
+                    mode: ExportMode::ModeBClean,
+                    output_path: out1.to_string_lossy().to_string(),
+                    source_workbook_path: None,
+                    source_sheet_name: None,
+                    existing_date_policy: ExistingDatePolicy::Overwrite,
+                    write_note_lech: false,
+                    allow_overwrite_source: false,
+                    prev_date_label: Some("2026-12-23".to_string()),
+                },
+            },
+        )
+        .unwrap();
+
+        let list = db.list_finalized_sessions().unwrap();
+        assert_eq!(list[0].prev_source_date.as_deref(), Some("2026-12-23"));
+        assert_eq!(list[0].overridden_count, 1);
+
+        let detail = db.get_session_detail(res.session_id.unwrap()).unwrap();
+        assert_eq!(detail.summary.prev_source_date.as_deref(), Some("2026-12-23"));
+        assert_eq!(detail.summary.overridden_count, 1);
+
+        let draft = db.reopen_finalized_as_draft("2026-12-25").unwrap();
+        assert_eq!(
+            draft.result.as_ref().and_then(|x| x.summary.prev_source_date.as_deref()),
+            Some("2026-12-23")
+        );
+        std::fs::remove_file(out1).ok();
+    }
+
+    #[test]
     fn test_finalize_sqlite_mode_persists_new_v3_master_item() {
         let db = Database::open_in_memory().unwrap();
         let out = std::env::temp_dir().join("fstore_test_cmd_sqlite_new_v3.xlsx");
@@ -558,5 +633,81 @@ mod tests {
             "Expected missing THÁNG 1 error instead of writing into THÁNG 12, got: {msg}"
         );
         std::fs::remove_file(out).ok();
+    }
+
+    #[test]
+    fn test_excel_mode_sets_date_gap_warning_when_prev_on_or_after_reconcile_date() {
+        let db = Database::open_in_memory().unwrap();
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../example/input/26-12/PHIẾU CHÊNH LỆCH SP BÁN_truoc_26-12.xlsx");
+        if !src.exists() {
+            eprintln!("[CI skip] missing local fixture: {}", src.display());
+            return;
+        }
+        let preview = preview_master_workbook(&src, Some("THÁNG 12")).unwrap();
+        let last_block = preview.day_blocks.last().unwrap();
+        assert_eq!(last_block.date.as_deref(), Some("2026-12-25"));
+
+        // prev=2026-12-25 >= reconcile=2026-12-23 -> must warn!
+        let res_rev = run_reconciliation_service(
+            &db,
+            ReconciliationRequest {
+                reconcile_date: "2026-12-23".to_string(),
+                source_mode: SourceMode::Excel,
+                master_workbook_path: Some(src.to_string_lossy().to_string()),
+                master_sheet_name: Some("THÁNG 12".to_string()),
+                prev_block_start_col: Some(last_block.start_col),
+                nhap_paths: Vec::new(),
+                sales_path: None,
+                sales_sheet_name: None,
+                xuat_paths: Vec::new(),
+                kitchen_loss_paths: Vec::new(),
+                kiemke_path: None,
+                overrides: std::collections::HashMap::new(),
+                added_master_items: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert!(
+            res_rev
+                .summary
+                .date_gap_warning
+                .as_deref()
+                .unwrap_or("")
+                .contains("25/12/2026"),
+            "expected date_gap_warning mentioning 25/12/2026, got {:?}",
+            res_rev.summary.date_gap_warning
+        );
+
+        // prev=2026-12-25 vs reconcile=2026-12-28 (gap=3 > 1) -> must warn!
+        let res_gap = run_reconciliation_service(
+            &db,
+            ReconciliationRequest {
+                reconcile_date: "2026-12-28".to_string(),
+                source_mode: SourceMode::Excel,
+                master_workbook_path: Some(src.to_string_lossy().to_string()),
+                master_sheet_name: Some("THÁNG 12".to_string()),
+                prev_block_start_col: Some(last_block.start_col),
+                nhap_paths: Vec::new(),
+                sales_path: None,
+                sales_sheet_name: None,
+                xuat_paths: Vec::new(),
+                kitchen_loss_paths: Vec::new(),
+                kiemke_path: None,
+                overrides: std::collections::HashMap::new(),
+                added_master_items: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert!(
+            res_gap
+                .summary
+                .date_gap_warning
+                .as_deref()
+                .unwrap_or("")
+                .contains("cách 3 ngày"),
+            "expected gap warning mentioning 'cách 3 ngày', got {:?}",
+            res_gap.summary.date_gap_warning
+        );
     }
 }

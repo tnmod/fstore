@@ -103,7 +103,8 @@ export function SessionHistoryPage() {
               <TableHead className="text-right w-24">Tổng số</TableHead>
               <TableHead className="text-right w-20">Khớp</TableHead>
               <TableHead className="text-right w-24">Bị lệch</TableHead>
-              <TableHead className="w-44">Lưu lúc</TableHead>
+              <TableHead className="text-right w-20">Sửa tay</TableHead>
+              <TableHead className="w-40">Lưu lúc</TableHead>
               <TableHead className="text-right">Thao tác</TableHead>
             </TableRow>
           </TableHeader>
@@ -111,7 +112,7 @@ export function SessionHistoryPage() {
             {sessions.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={7}
+                  colSpan={8}
                   className="text-center py-12 text-xs text-muted-foreground"
                 >
                   {loading
@@ -148,6 +149,17 @@ export function SessionHistoryPage() {
                           aria-hidden="true"
                           className="size-3 text-[var(--diff-ok-fg)]"
                         />
+                        0
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {(s.overriddenCount ?? 0) > 0 ? (
+                      <span className="inline-flex items-center justify-end min-w-8 px-1.5 py-0.5 rounded-md border border-[var(--override-border)] bg-[var(--override-bg)] text-[var(--override-fg)] font-mono font-semibold text-xs tabular-nums leading-tight">
+                        {s.overriddenCount}
+                      </span>
+                    ) : (
+                      <span className="font-mono text-xs tabular-nums text-muted-foreground/50">
                         0
                       </span>
                     )}

@@ -65,7 +65,7 @@ pub fn reexport_session(
         output_path: PathBuf::from(output_path),
         store_name: detail.summary.store_name,
         reconcile_date: detail.summary.reconcile_date,
-        prev_date_label: None,
+        prev_date_label: detail.summary.prev_source_date.clone(),
         write_note_lech: true,
         rows: detail.lines,
         discrepancy_logs: logs,

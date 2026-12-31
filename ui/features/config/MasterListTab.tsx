@@ -8,6 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Table,
   TableBody,
   TableCell,
@@ -15,7 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { extractErrorMessage } from "@/lib/format";
+import { extractErrorMessage, formatProductGroupVn } from "@/lib/format";
 import { pickExcelFiles } from "@/lib/tauri";
 import { useConfigStore } from "@/store/useConfigStore";
 
@@ -34,6 +42,10 @@ export function MasterListTab() {
   const [productGroup, setProductGroup] = useState("BREAD");
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    itemId: string;
+    itemName: string;
+  } | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -42,7 +54,8 @@ export function MasterListTab() {
       (m) =>
         m.itemId.toLowerCase().includes(q) ||
         m.itemName.toLowerCase().includes(q) ||
-        m.productGroup.toLowerCase().includes(q),
+        m.productGroup.toLowerCase().includes(q) ||
+        formatProductGroupVn(m.productGroup).toLowerCase().includes(q),
     );
   }, [masterItems, query]);
 
@@ -161,7 +174,7 @@ export function MasterListTab() {
           />
           <Input
             className="lg:col-span-2 bg-card uppercase"
-            placeholder="ĐVT (CAI)"
+            placeholder="Đơn vị (CAI)"
             aria-label="Đơn vị tính"
             autoComplete="off"
             spellCheck={false}
@@ -261,7 +274,7 @@ export function MasterListTab() {
                   </TableCell>
                   <TableCell>
                     <Badge variant="outline" className="text-[10px]">
-                      {m.productGroup}
+                      {formatProductGroupVn(m.productGroup)}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-right">
@@ -270,7 +283,12 @@ export function MasterListTab() {
                       size="icon"
                       className="size-7 hover:text-destructive"
                       aria-label={`Xóa ${m.itemId}`}
-                      onClick={() => void handleDelete(m.itemId)}
+                      onClick={() =>
+                        setDeleteTarget({
+                          itemId: m.itemId,
+                          itemName: m.itemName,
+                        })
+                      }
                     >
                       <Trash2 strokeWidth={1.75} aria-hidden="true" />
                     </Button>
@@ -281,6 +299,42 @@ export function MasterListTab() {
           </TableBody>
         </Table>
       </section>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Xóa sản phẩm khỏi danh mục?</DialogTitle>
+            <DialogDescription>
+              Bạn sắp xóa{" "}
+              <strong className="font-mono text-foreground">
+                {deleteTarget?.itemId}
+              </strong>{" "}
+              ({deleteTarget?.itemName}) và các mã gộp chung liên quan. Lịch sử
+              đối chiếu các ngày cũ vẫn được giữ nguyên.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              Hủy
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (deleteTarget) {
+                  const id = deleteTarget.itemId;
+                  setDeleteTarget(null);
+                  void handleDelete(id);
+                }
+              }}
+            >
+              Xóa sản phẩm
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -60,6 +60,8 @@ function EditableNumberCell({
 }: EditableNumberCellProps) {
   const [text, setText] = useState(String(value));
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [hasInputError, setHasInputError] = useState(false);
   const [pulseKind, setPulseKind] = useState<"edit" | "revert" | null>(null);
   const skipBlurCommitRef = useRef(false);
   const pulseTimerRef = useRef<number | null>(null);
@@ -93,25 +95,31 @@ function EditableNumberCell({
     }
   }, [value, focused]);
 
-  const commit = (): boolean => {
-    const normalized = text.replace(",", ".").trim();
+  const commit = (fromBlur = false): boolean => {
+    const normalized = text.replace(/\s+/g, "").replace(",", ".");
     if (normalized === "") {
       setFocused(false);
+      setHasInputError(false);
       setText(String(Math.round(value * 1000) / 1000));
       return true;
     }
     const parsed = Number(normalized);
     if (!Number.isFinite(parsed)) {
-      setFocused(false);
+      toast.error("Vui lòng nhập số hợp lệ");
+      setHasInputError(true);
+      if (fromBlur) setFocused(false);
       setText(String(Math.round(value * 1000) / 1000));
-      return true;
+      return false;
     }
     if (parsed < 0) {
       toast.error("Số lượng không được nhỏ hơn 0");
+      setHasInputError(true);
+      if (fromBlur) setFocused(false);
       setText(String(Math.round(value * 1000) / 1000));
       return false;
     }
     setFocused(false);
+    setHasInputError(false);
     if (Math.abs(parsed - value) > 1e-6) {
       onCommit(parsed);
       triggerPulse("edit");
@@ -126,6 +134,7 @@ function EditableNumberCell({
       {isOverridden ? (
         <button
           type="button"
+          tabIndex={-1}
           onClick={() => {
             onUndo();
             triggerPulse("revert");
@@ -138,7 +147,7 @@ function EditableNumberCell({
         </button>
       ) : null}
 
-      <Tooltip>
+      <Tooltip open={hovered}>
         <TooltipTrigger asChild>
           <input
             type="text"
@@ -148,45 +157,94 @@ function EditableNumberCell({
             data-grid-row={rowIdx}
             data-grid-col={colIdx}
             value={text}
+            onPointerEnter={() => setHovered(true)}
+            onPointerLeave={() => setHovered(false)}
             onFocus={(e) => {
               skipBlurCommitRef.current = false;
               setFocused(true);
               e.target.select();
             }}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (hasInputError) setHasInputError(false);
+            }}
             onBlur={() => {
               if (skipBlurCommitRef.current) {
                 skipBlurCommitRef.current = false;
                 return;
               }
-              commit();
+              commit(true);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              const focusCell = (targetRow: number, targetCol: number) => {
+                const direct = document.querySelector<HTMLInputElement>(
+                  `input[data-grid-row="${targetRow}"][data-grid-col="${targetCol}"]`,
+                );
+                if (direct) {
+                  direct.focus();
+                  return;
+                }
+                window.requestAnimationFrame(() => {
+                  const after = document.querySelector<HTMLInputElement>(
+                    `input[data-grid-row="${targetRow}"][data-grid-col="${targetCol}"]`,
+                  );
+                  if (after) {
+                    after.focus();
+                    return;
+                  }
+                  const fallback =
+                    document.querySelector<HTMLInputElement>(
+                      `input[data-grid-row="${Math.max(0, targetRow - 1)}"][data-grid-col="${targetCol}"]`,
+                    ) ??
+                    document.querySelector<HTMLInputElement>(
+                      `input[data-grid-row="0"][data-grid-col="${targetCol}"]`,
+                    );
+                  fallback?.focus();
+                });
+              };
+
+              if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 e.preventDefault();
                 skipBlurCommitRef.current = true;
-                const ok = commit();
+                const ok = commit(false);
                 if (!ok) {
                   skipBlurCommitRef.current = false;
                   e.currentTarget.select();
                   return;
                 }
-                const nextRow = rowIdx + (e.shiftKey ? -1 : 1);
-                const nextEl = document.querySelector<HTMLInputElement>(
-                  `input[data-grid-row="${nextRow}"][data-grid-col="${colIdx}"]`,
-                );
-                if (nextEl) {
-                  nextEl.focus();
-                } else {
-                  e.currentTarget.blur();
+                const delta =
+                  e.key === "ArrowUp" || (e.key === "Enter" && e.shiftKey) ? -1 : 1;
+                const nextRow = rowIdx + delta;
+                if (nextRow >= 0) {
+                  focusCell(nextRow, colIdx);
+                }
+              } else if (e.key === "Tab") {
+                e.preventDefault();
+                skipBlurCommitRef.current = true;
+                const ok = commit(false);
+                if (!ok) {
+                  skipBlurCommitRef.current = false;
+                  e.currentTarget.select();
+                  return;
+                }
+                let nextRow = rowIdx;
+                let nextCol = colIdx + (e.shiftKey ? -1 : 1);
+                if (nextCol > 4) {
+                  nextCol = 0;
+                  nextRow = rowIdx + 1;
+                } else if (nextCol < 0) {
+                  nextCol = 4;
+                  nextRow = rowIdx - 1;
+                }
+                if (nextRow >= 0) {
+                  focusCell(nextRow, nextCol);
                 }
               } else if (e.key === "Escape") {
                 e.preventDefault();
-                skipBlurCommitRef.current = true;
-                setFocused(false);
+                setHasInputError(false);
                 setText(String(Math.round(value * 1000) / 1000));
-                e.currentTarget.blur();
+                e.currentTarget.select();
               }
             }}
             onAnimationEnd={() => {
@@ -197,6 +255,7 @@ function EditableNumberCell({
               setPulseKind(null);
             }}
             aria-label={label}
+            aria-invalid={hasInputError}
             className={cn(
               "w-14 h-7 rounded-[5px] px-1.5 text-right text-xs font-mono tabular-nums border transition-[border-color,background-color] duration-[90ms] ease-[var(--ease-out)]",
               isOverridden
@@ -311,7 +370,7 @@ export function ReconcileTable({
       >
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="w-[108px] min-w-[108px] sticky left-0 z-30 bg-sidebar px-2.5">
+            <TableHead className="w-[108px] min-w-[108px] max-w-[108px] sticky left-0 z-30 bg-sidebar px-2.5">
               Mã hàng
             </TableHead>
             <TableHead className="w-[248px] min-w-[248px] max-w-[248px] xl:w-[308px] xl:min-w-[308px] xl:max-w-[308px] sticky left-[108px] z-30 bg-sidebar px-2.5 border-r border-border shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)]">
@@ -372,7 +431,7 @@ export function ReconcileTable({
                 >
                   <TableCell
                     className={cn(
-                      "sticky left-0 z-10 px-2.5 font-mono text-xs font-medium",
+                      "sticky left-0 z-10 w-[108px] min-w-[108px] max-w-[108px] px-2.5 font-mono text-xs font-medium",
                       stickyCellBg,
                       isOverridden &&
                         "shadow-[inset_3px_0_0_var(--override-accent)]",
@@ -409,7 +468,7 @@ export function ReconcileTable({
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <span
-                                tabIndex={0}
+                                tabIndex={-1}
                                 className="inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground leading-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
                               >
                                 {primaryAlias}→
@@ -439,14 +498,14 @@ export function ReconcileTable({
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <span
-                                tabIndex={0}
+                                tabIndex={-1}
                                 className="inline-flex items-center rounded border border-border bg-background px-1 py-0.5 font-mono text-[9px] text-muted-foreground leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
                               >
                                 0₫
                               </span>
                             </TooltipTrigger>
                             <TooltipContent className="text-[11px]">
-                              Có dòng bán 0₫ đã được cộng đủ (
+                              Có dòng hàng tặng / giá 0₫ — đã cộng đủ số lượng (
                               {row.salesLineCount} dòng).
                             </TooltipContent>
                           </Tooltip>
@@ -456,7 +515,7 @@ export function ReconcileTable({
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <span
-                                tabIndex={0}
+                                tabIndex={-1}
                                 className={cn(
                                   "inline-flex items-center rounded border px-1 py-0.5 font-mono text-[9px] font-semibold leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
                                   warnKind === "BOM"
@@ -464,7 +523,7 @@ export function ReconcileTable({
                                     : "border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)]",
                                 )}
                               >
-                                {warnKind === "BOM" ? "SL!" : "Xem"}
+                                {warnKind === "BOM" ? "Lỗi SL" : "Xem"}
                               </span>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-xs space-y-1 text-[11px]">
@@ -569,6 +628,7 @@ export function ReconcileTable({
                         />
                         <button
                           type="button"
+                          tabIndex={-1}
                           title="Hoàn tác toàn bộ dòng"
                           aria-label={`Hoàn tác dòng ${row.itemId}`}
                           onClick={() => undoOverride(row.itemId)}

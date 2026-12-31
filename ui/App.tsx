@@ -22,6 +22,7 @@ function App() {
   const hasNavigated = hasNavigatedRef.current;
   const loadConfig = useConfigStore((s) => s.loadAll);
   const loadLatestDraft = useReconcileStore((s) => s.loadLatestDraft);
+  const flushDraftSave = useReconcileStore((s) => s.flushDraftSave);
   const initThemeListener = useThemeStore((s) => s.initThemeListener);
   const loadCurrentVersion = useUpdaterStore((s) => s.loadCurrentVersion);
   const checkOnStartup = useUpdaterStore((s) => s.checkOnStartup);
@@ -31,6 +32,13 @@ function App() {
     void loadConfig();
     void loadLatestDraft();
     void loadCurrentVersion();
+    const handleFlush = () => flushDraftSave();
+    const handleVis = () => {
+      if (document.visibilityState === "hidden") flushDraftSave();
+    };
+    window.addEventListener("pagehide", handleFlush);
+    window.addEventListener("beforeunload", handleFlush);
+    document.addEventListener("visibilitychange", handleVis);
     const timer = window.setTimeout(() => {
       if (!import.meta.env.DEV) {
         void checkOnStartup();
@@ -38,12 +46,16 @@ function App() {
     }, 2500);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleFlush);
+      document.removeEventListener("visibilitychange", handleVis);
       cleanupTheme();
     };
   }, [
     initThemeListener,
     loadConfig,
     loadLatestDraft,
+    flushDraftSave,
     loadCurrentVersion,
     checkOnStartup,
   ]);

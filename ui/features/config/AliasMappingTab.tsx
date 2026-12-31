@@ -102,11 +102,11 @@ export function AliasMappingTab() {
           <code translate="no" className="font-mono font-semibold text-foreground">
             VN102159 → VN201074
           </code>{" "}
-          (Caramel Walnut Pound Cake). Bạn nhớ kiểm tra thêm xem{" "}
+          <em>(Caramel Walnut Pound Cake)</em> và{" "}
           <code translate="no" className="font-mono font-semibold text-foreground">
-            VN201075
+            VN102160 → VN201075
           </code>{" "}
-          <em>(Chocolate Pound Cake)</em> có dùng mã bán khác không nhé.
+          <em>(Chocolate Pound Cake)</em>. Bạn có thể thêm cặp mã mới ngay bên dưới nếu phát sinh mã bán khác mã kho.
         </AlertDescription>
       </Alert>
 

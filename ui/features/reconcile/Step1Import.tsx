@@ -79,6 +79,9 @@ export function Step1Import() {
     (s) => s.removeUnclassifiedFile,
   );
   const removeInputFile = useReconcileStore((s) => s.removeInputFile);
+  const moveFileToDetectedSlot = useReconcileStore(
+    (s) => s.moveFileToDetectedSlot,
+  );
   const runReconciliation = useReconcileStore((s) => s.runReconciliation);
   const isLoading = useReconcileStore((s) => s.isLoading);
   const error = useReconcileStore((s) => s.error);
@@ -185,6 +188,65 @@ export function Step1Import() {
       ? masterItemsCount > 0
       : Boolean(masterWorkbookPath && masterSheetName && prevBlockStartCol);
 
+  const loadedSlotEntries: {
+    slot: "master" | "nhap" | "sales" | "xuat" | "kitchenLoss" | "kiemke";
+    path: string;
+  }[] = [
+    ...(masterWorkbookPath
+      ? [{ slot: "master" as const, path: masterWorkbookPath }]
+      : []),
+    ...nhapPaths.map((path) => ({ slot: "nhap" as const, path })),
+    ...(salesPath ? [{ slot: "sales" as const, path: salesPath }] : []),
+    ...xuatPaths.map((path) => ({ slot: "xuat" as const, path })),
+    ...kitchenLossPaths.map((path) => ({ slot: "kitchenLoss" as const, path })),
+    ...(kiemkePath ? [{ slot: "kiemke" as const, path: kiemkePath }] : []),
+  ];
+
+  const mismatchedEntries = loadedSlotEntries.filter(
+    (e) => inspectedFiles[e.path]?.typeMismatch,
+  );
+  const hasTypeMismatch = mismatchedEntries.length > 0;
+
+  const dailyDates = Array.from(
+    new Set(
+      [
+        ...nhapPaths,
+        ...(salesPath ? [salesPath] : []),
+        ...xuatPaths,
+        ...kitchenLossPaths,
+        ...(kiemkePath ? [kiemkePath] : []),
+      ]
+        .map((p) => inspectedFiles[p]?.detectedDate)
+        .filter((d): d is string => Boolean(d)),
+    ),
+  ).sort();
+  const hasConflictingDailyDates = dailyDates.length > 1;
+
+  const selectedPrevBlock = masterPreview?.dayBlocks.find(
+    (b) => b.startCol === prevBlockStartCol,
+  );
+  const parseIsoDayMs = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  const masterDateGapDays =
+    sourceMode === "excel" && selectedPrevBlock?.date && reconcileDate
+      ? Math.round(
+          (parseIsoDayMs(reconcileDate) - parseIsoDayMs(selectedPrevBlock.date)) /
+            86_400_000,
+        )
+      : null;
+  const masterPrevOnOrAfterReconcile =
+    masterDateGapDays != null && masterDateGapDays <= 0;
+  const masterPrevGapWarning =
+    masterDateGapDays != null && masterDateGapDays > 1;
+  const matchingPriorBlock =
+    masterPrevOnOrAfterReconcile && masterPreview
+      ? [...masterPreview.dayBlocks]
+          .reverse()
+          .find((b) => b.date != null && b.date < reconcileDate) ?? null
+      : null;
+
   const loadedCount =
     (sourceMode === "sqlite"
       ? masterItemsCount > 0
@@ -205,7 +267,12 @@ export function Step1Import() {
     kitchenLossPaths.length > 0 ||
     Boolean(kiemkePath);
 
-  const canRun = !isLoading && hasAnyDailyFile && masterReady;
+  const missingEssentialReports: string[] = [
+    ...(!salesPath ? ["Bán hàng"] : []),
+    ...(!kiemkePath ? ["Kiểm kê cuối ngày"] : []),
+  ];
+
+  const canRun = !isLoading && hasAnyDailyFile && masterReady && !hasTypeMismatch;
 
   const salesMeta = salesPath ? inspectedFiles[salesPath] : undefined;
   const masterMeta = masterWorkbookPath
@@ -230,16 +297,23 @@ export function Step1Import() {
   ];
 
   const renderFileItem = (
+    slot: "nhap" | "xuat" | "kitchenLoss" | "kiemke",
     p: string,
     onRemove: () => void,
     removeLabel: string,
   ) => {
     const meta = inspectedFiles[p];
     const mismatch = dateMismatch(p);
+    const isTypeMismatch = Boolean(meta?.typeMismatch);
     return (
       <div
         key={p}
-        className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5"
+        className={cn(
+          "flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5",
+          isTypeMismatch
+            ? "border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)]/50"
+            : "border-border bg-background",
+        )}
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="text-xs font-medium text-foreground truncate" title={getFileName(p)}>
@@ -273,9 +347,27 @@ export function Step1Import() {
             ) : null}
           </div>
           {meta?.warning ? (
-            <div className="text-[11px] text-[var(--diff-surplus-fg)] leading-snug">
+            <div
+              className={cn(
+                "text-[11px] leading-snug",
+                isTypeMismatch
+                  ? "text-[var(--diff-missing-fg)] font-medium"
+                  : "text-[var(--diff-surplus-fg)]",
+              )}
+            >
               {meta.warning}
             </div>
+          ) : null}
+          {isTypeMismatch && meta?.detectedFileType !== "unknown" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-[11px] mt-0.5"
+              onClick={() => void moveFileToDetectedSlot(slot, p)}
+            >
+              Chuyển đúng ô
+            </Button>
           ) : null}
         </div>
         <Button
@@ -710,9 +802,92 @@ export function Step1Import() {
               </div>
 
               {masterMeta?.warning ? (
-                <div className="text-[11px] text-[var(--diff-surplus-fg)]">
-                  {masterMeta.warning}
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--diff-missing-fg)] font-medium">
+                  <span>{masterMeta.warning}</span>
+                  {masterMeta.typeMismatch &&
+                  masterMeta.detectedFileType !== "unknown" &&
+                  masterWorkbookPath ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={() =>
+                        void moveFileToDetectedSlot("master", masterWorkbookPath)
+                      }
+                    >
+                      Chuyển đúng ô
+                    </Button>
+                  ) : null}
                 </div>
+              ) : null}
+
+              {masterPrevOnOrAfterReconcile && selectedPrevBlock?.date ? (
+                <Alert variant="destructive">
+                  <AlertCircle strokeWidth={1.75} aria-hidden="true" />
+                  <AlertTitle>
+                    Lệch ngày giữa File tổng tháng và báo cáo ngày
+                  </AlertTitle>
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2 w-full">
+                    <span>
+                      Cột tồn đầu đang chọn là ngày{" "}
+                      <strong className="font-mono tabular-nums">
+                        {formatDateVn(selectedPrevBlock.date)}
+                      </strong>{" "}
+                      (cùng ngày hoặc sau ngày đối chiếu{" "}
+                      <strong className="font-mono tabular-nums">
+                        {formatDateVn(reconcileDate)}
+                      </strong>
+                      ). Có thể bạn đã chọn nhầm bộ file ngày cũ hoặc nhầm cột tồn đầu.
+                    </span>
+                    {matchingPriorBlock ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() =>
+                          setPrevBlockStartCol(matchingPriorBlock.startCol)
+                        }
+                      >
+                        Dùng cột {matchingPriorBlock.label}
+                      </Button>
+                    ) : null}
+                  </AlertDescription>
+                </Alert>
+              ) : masterPrevGapWarning && selectedPrevBlock?.date ? (
+                <Alert variant="warning">
+                  <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
+                  <AlertTitle>Khoảng cách ngày tồn đầu lớn</AlertTitle>
+                  <AlertDescription>
+                    Cột tồn đầu đang chọn là ngày{" "}
+                    <strong className="font-mono tabular-nums">
+                      {formatDateVn(selectedPrevBlock.date)}
+                    </strong>{" "}
+                    (cách ngày đối chiếu{" "}
+                    <strong className="font-mono tabular-nums">
+                      {formatDateVn(reconcileDate)}
+                    </strong>{" "}
+                    <strong className="font-mono tabular-nums">
+                      {masterDateGapDays}
+                    </strong>{" "}
+                    ngày). Vui lòng kiểm tra kỹ trước khi đối chiếu.
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              {hasConflictingDailyDates ? (
+                <Alert variant="warning">
+                  <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
+                  <AlertTitle>Các file báo cáo ngày không cùng ngày</AlertTitle>
+                  <AlertDescription>
+                    Phát hiện nhiều ngày khác nhau trong các file đã nạp:{" "}
+                    <strong className="font-mono tabular-nums">
+                      {dailyDates.map((d) => formatDateVn(d)).join(", ")}
+                    </strong>
+                    . Vui lòng kiểm tra lại để tránh gộp nhầm số liệu.
+                  </AlertDescription>
+                </Alert>
               ) : null}
 
               {masterPreview.trailingNoteColumns.length > 0 ? (
@@ -800,6 +975,7 @@ export function Step1Import() {
                 className="space-y-1.5"
                 renderItem={(p) =>
                   renderFileItem(
+                    "nhap",
                     p,
                     () => removeInputFile("nhap", p),
                     `Xóa file nhập kho ${getFileName(p)}`,
@@ -858,7 +1034,12 @@ export function Step1Import() {
             ) : (
               <div
                 key={salesPath}
-                className="motion-item-enter rounded-md border border-border bg-background px-2.5 py-1.5 space-y-2"
+                className={cn(
+                  "motion-item-enter rounded-md border px-2.5 py-1.5 space-y-2",
+                  salesMeta?.typeMismatch
+                    ? "border-[var(--diff-missing-border)] bg-[var(--diff-missing-bg)]/50"
+                    : "border-border bg-background",
+                )}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
@@ -888,9 +1069,30 @@ export function Step1Import() {
                       ) : null}
                     </div>
                     {salesMeta?.warning ? (
-                      <div className="text-[11px] text-[var(--diff-surplus-fg)] leading-snug">
+                      <div
+                        className={cn(
+                          "text-[11px] leading-snug",
+                          salesMeta.typeMismatch
+                            ? "text-[var(--diff-missing-fg)] font-medium"
+                            : "text-[var(--diff-surplus-fg)]",
+                        )}
+                      >
                         {salesMeta.warning}
                       </div>
+                    ) : null}
+                    {salesMeta?.typeMismatch &&
+                    salesMeta.detectedFileType !== "unknown" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px] mt-0.5"
+                        onClick={() =>
+                          void moveFileToDetectedSlot("sales", salesPath)
+                        }
+                      >
+                        Chuyển đúng ô
+                      </Button>
                     ) : null}
                   </div>
                   <Button
@@ -993,6 +1195,7 @@ export function Step1Import() {
                 className="space-y-1.5"
                 renderItem={(p) =>
                   renderFileItem(
+                    "xuat",
                     p,
                     () => removeInputFile("xuat", p),
                     `Xóa file xuất hủy ${getFileName(p)}`,
@@ -1051,6 +1254,7 @@ export function Step1Import() {
             ) : (
               <div key={kiemkePath} className="motion-item-enter">
                 {renderFileItem(
+                  "kiemke",
                   kiemkePath,
                   () => removeInputFile("kiemke"),
                   "Xóa file kiểm kê",
@@ -1129,6 +1333,7 @@ export function Step1Import() {
               className="space-y-1.5"
               renderItem={(p) =>
                 renderFileItem(
+                  "kitchenLoss",
                   p,
                   () => removeInputFile("kitchenLoss", p),
                   `Xóa phiếu hủy bếp ${getFileName(p)}`,
@@ -1138,6 +1343,23 @@ export function Step1Import() {
           )}
         </div>
       </section>
+
+      <Collapse open={hasAnyDailyFile && missingEssentialReports.length > 0 && !hasTypeMismatch}>
+        <div className="pb-0.5">
+          <Alert variant="warning">
+            <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
+            <AlertTitle>
+              Chưa chọn file {missingEssentialReports.join(" và ")}
+            </AlertTitle>
+            <AlertDescription>
+              Nếu đối chiếu ngay, số liệu{" "}
+              <strong>{missingEssentialReports.join(" và ")}</strong> sẽ tạm
+              tính bằng <strong>0</strong> và có thể gây chênh lệch giả. Bạn vẫn
+              có thể tiếp tục nếu hôm nay thực sự không có báo cáo này.
+            </AlertDescription>
+          </Alert>
+        </div>
+      </Collapse>
 
       {/* Compact Action Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5">
@@ -1150,7 +1372,11 @@ export function Step1Import() {
               +{kitchenLossPaths.length} hủy bếp
             </Badge>
           ) : null}
-          {canRun ? (
+          {hasTypeMismatch ? (
+            <span className="text-[var(--diff-missing-fg)] font-medium">
+              Có {mismatchedEntries.length} file đặt nhầm ô — bấm “Chuyển đúng ô” hoặc xóa file để tiếp tục.
+            </span>
+          ) : canRun ? (
             <span className="text-foreground font-medium">
               Sẵn sàng đối chiếu ngày{" "}
               <span className="font-mono tabular-nums">
@@ -1159,7 +1385,9 @@ export function Step1Import() {
             </span>
           ) : (
             <span className="text-muted-foreground">
-              Chọn file tổng tháng và ít nhất 1 báo cáo trong ngày để bắt đầu.
+              {sourceMode === "sqlite"
+                ? "Chọn ít nhất 1 báo cáo trong ngày để bắt đầu."
+                : "Chọn file tổng tháng và ít nhất 1 báo cáo trong ngày để bắt đầu."}
             </span>
           )}
         </div>

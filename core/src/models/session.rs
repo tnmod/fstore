@@ -123,6 +123,10 @@ pub struct SessionSummary {
     pub total_items: usize,
     pub matched_count: usize,
     pub discrepancy_count: usize,
+    #[serde(default)]
+    pub prev_source_date: Option<String>,
+    #[serde(default)]
+    pub overridden_count: usize,
     pub status: String,
     pub created_at: String,
 }

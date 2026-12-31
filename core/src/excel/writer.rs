@@ -637,6 +637,104 @@ fn write_row_values(ws: &mut Worksheet, start_col: u32, row_idx: u32, row: &Reco
     }
 }
 
+fn fmt_audit_num(v: f64) -> String {
+    let r = (v * 1000.0).round() / 1000.0;
+    let r = if r == 0.0 { 0.0 } else { r };
+    if (r - r.round()).abs() < 1e-6 {
+        format!("{}", r.round() as i64)
+    } else {
+        format!("{r}")
+    }
+}
+
+fn format_mode_b_audit_note(row: &ReconciliationRow) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if !row.overridden_fields.is_empty() {
+        let mut field_changes: Vec<String> = Vec::new();
+        for (key, label, raw, final_v) in [
+            ("prevStock", "Tồn đầu", row.prev_stock_raw, row.prev_stock_final),
+            ("nhap", "Nhập", row.nhap_raw, row.nhap_final),
+            ("ban", "Bán", row.ban_raw, row.ban_final),
+            ("xuatHuy", "Xuất hủy", row.xuat_huy_raw, row.xuat_huy_final),
+            ("closingStock", "Tồn cuối", row.closing_raw, row.closing_final),
+        ] {
+            if row.overridden_fields.iter().any(|f| f == key) {
+                field_changes.push(format!(
+                    "{label} {} → {}",
+                    fmt_audit_num(raw),
+                    fmt_audit_num(final_v)
+                ));
+            }
+        }
+        let reason = row
+            .override_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("(chưa ghi lý do)");
+        if field_changes.is_empty() {
+            parts.push(format!("Sửa tay | Lý do: {reason}"));
+        } else {
+            parts.push(format!("Sửa tay: {} | Lý do: {reason}", field_changes.join("; ")));
+        }
+    }
+    if row.xuat_huy_kitchen_raw > 1e-6 {
+        let codes: Vec<String> = row
+            .kitchen_loss_breakdown
+            .iter()
+            .map(|k| k.voucher_code.clone())
+            .collect();
+        if codes.is_empty() {
+            parts.push(format!("Hủy bếp: -{}", fmt_audit_num(row.xuat_huy_kitchen_raw)));
+        } else {
+            parts.push(format!(
+                "Hủy bếp: -{} ({})",
+                fmt_audit_num(row.xuat_huy_kitchen_raw),
+                codes.join(", ")
+            ));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn format_note_lech_text(log: Option<&DiscrepancyLogInput>) -> String {
+    let Some(l) = log else {
+        return "chưa ghi chú".to_string();
+    };
+    let reason = l.reason_type.trim();
+    let note = l.note.trim();
+    let has_meaningful_reason = !reason.is_empty() && reason != "Chưa rõ lý do";
+    let mut text = match (has_meaningful_reason, !note.is_empty()) {
+        (true, true) => {
+            if note.to_lowercase().starts_with(&reason.to_lowercase()) {
+                note.to_string()
+            } else {
+                format!("{reason}: {note}")
+            }
+        }
+        (true, false) => reason.to_string(),
+        (false, true) => note.to_string(),
+        (false, false) => {
+            if !reason.is_empty() {
+                reason.to_string()
+            } else {
+                "chưa ghi chú".to_string()
+            }
+        }
+    };
+    if let Some(pair) = l
+        .paired_item_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !text.contains(pair) {
+            text.push_str(&format!(" (↔ {pair})"));
+        }
+    }
+    text
+}
+
 fn write_note_lech_flat(
     book: &mut umya_spreadsheet::Workbook,
     note_sheet_name: &str,
@@ -656,16 +754,18 @@ fn write_note_lech_flat(
         let ws = book.new_sheet(note_sheet_name).expect("create note sheet");
         ws.cell_mut((1, 1)).set_value("BẢNG LỆCH SỐ DAILY");
         ws.add_merge_cells("A1:E1");
-        for (col, title) in [
-            (1, "NGÀY"),
-            (2, "TÊN"),
-            (3, "SỐ LƯỢNG"),
-            (4, "NOTE"),
-            (5, "TRẠNG THÁI"),
+        for (col, title, width) in [
+            (1, "NGÀY", 14.0),
+            (2, "TÊN", 36.0),
+            (3, "SỐ LƯỢNG", 13.0),
+            (4, "NOTE", 42.0),
+            (5, "TRẠNG THÁI", 16.0),
         ] {
             ws.cell_mut((col, 2)).set_value(title);
             ws.style_mut((col, 2)).font_mut().set_bold(true);
             set_solid_fill(ws, (col, 2), ARGB_SURPLUS_YELLOW);
+            ws.column_dimension_mut(&string_from_column_index(col))
+                .set_width(width);
         }
     }
 
@@ -674,6 +774,7 @@ fn write_note_lech_flat(
 
     // Clear ONLY previous flat unmerged rows in A:E matching this exact date string (never touch G:I / H:I!)
     let mut is_merged_col_a = std::collections::HashSet::new();
+    let mut max_merged_a_row: u32 = 2;
     for m in ws.merge_cells() {
         let rng = m.range();
         let parts: Vec<&str> = rng.split(':').collect();
@@ -686,6 +787,9 @@ fn write_note_lech_flat(
                 let r2: u32 = parts[1].chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
                 for rr in r1..=r2 {
                     is_merged_col_a.insert(rr);
+                    if rr > max_merged_a_row {
+                        max_merged_a_row = rr;
+                    }
                 }
             }
         }
@@ -702,6 +806,52 @@ fn write_note_lech_flat(
                 clear_fill(ws, (3, r));
             }
         }
+    }
+
+    // Compact remaining non-empty unmerged flat rows in A:E strictly below the highest merged col-A row
+    // so overwriting/resolving an earlier date never leaves blank gap holes.
+    let compact_start = max_merged_a_row + 1;
+    let mut kept_rows: Vec<[String; 5]> = Vec::new();
+    for r in compact_start..=highest_row {
+        if is_merged_col_a.contains(&r) {
+            continue;
+        }
+        let vals = [
+            ws.value((1, r)),
+            ws.value((2, r)),
+            ws.value((3, r)),
+            ws.value((4, r)),
+            ws.value((5, r)),
+        ];
+        if vals.iter().any(|v| !v.trim().is_empty()) {
+            kept_rows.push(vals);
+        }
+    }
+    for r in compact_start..=highest_row {
+        if is_merged_col_a.contains(&r) {
+            continue;
+        }
+        for col in 1..=5 {
+            ws.cell_mut((col, r)).set_value("");
+        }
+        clear_fill(ws, (3, r));
+    }
+    for (idx, vals) in kept_rows.iter().enumerate() {
+        let dst = compact_start + idx as u32;
+        ws.cell_mut((1, dst)).set_value(&vals[0]);
+        ws.cell_mut((2, dst)).set_value(&vals[1]);
+        if let Ok(num) = vals[2].trim().parse::<f64>() {
+            ws.cell_mut((3, dst)).set_value_number(num);
+            if num > 1e-6 {
+                set_solid_fill(ws, (3, dst), ARGB_MISSING_RED);
+            } else if num < -1e-6 {
+                set_solid_fill(ws, (3, dst), ARGB_SURPLUS_YELLOW);
+            }
+        } else {
+            ws.cell_mut((3, dst)).set_value(&vals[2]);
+        }
+        ws.cell_mut((4, dst)).set_value(&vals[3]);
+        ws.cell_mut((5, dst)).set_value(&vals[4]);
     }
 
     if discrepancies.is_empty() {
@@ -723,11 +873,7 @@ fn write_note_lech_flat(
         let log = logs
             .iter()
             .find(|l| normalize_code(&l.item_id) == row.item_id);
-        let note_text = match log {
-            Some(l) if !l.note.trim().is_empty() => l.note.clone(),
-            Some(l) if !l.reason_type.trim().is_empty() => l.reason_type.clone(),
-            _ => "chưa ghi chú".to_string(),
-        };
+        let note_text = format_note_lech_text(log);
         let status = log
             .and_then(|l| l.resolution_status.as_deref())
             .filter(|s| !s.trim().is_empty())
@@ -967,15 +1113,87 @@ pub fn export_mode_b_clean(req: &ModeBExportRequest) -> Result<ExportResult, Exc
             set_center(ws, (col, 3));
         }
 
+        // Set readable column widths & wrapped header row height for direct management emails
+        for (col_letter, width) in [
+            ("A", 14.0),
+            ("B", 38.0),
+            ("C", 10.0),
+            ("D", 14.0),
+            ("E", 13.0),
+            ("F", 13.0),
+            ("G", 13.0),
+            ("H", 14.0),
+            ("I", 13.0),
+            ("J", 44.0),
+        ] {
+            ws.column_dimension_mut(col_letter).set_width(width);
+        }
+        ws.row_dimension_mut(3).set_height(36.0);
+
         // Write 6-column day block starting at col D (4)
         let start_col = 4u32;
         write_day_block_headers(ws, start_col, rec_date, prev_date, true);
+
+        // Column J: audit trail for manual overrides & kitchen-loss deductions
+        ws.cell_mut((10, 3)).set_value("SỬA TAY / GHI CHÚ");
+        ws.style_mut((10, 3)).font_mut().set_bold(true);
+        set_solid_fill(ws, (10, 3), ARGB_HEADER_SUB);
+        set_center(ws, (10, 3));
+        ws.cell_mut((10, 4)).set_value("audit_note");
+        set_solid_fill(ws, (10, 4), ARGB_HEADER_SUB);
+        set_center(ws, (10, 4));
+
+        let mut sum_prev = 0.0;
+        let mut sum_nhap = 0.0;
+        let mut sum_ban = 0.0;
+        let mut sum_xuat = 0.0;
+        let mut sum_close = 0.0;
+        let mut sum_diff = 0.0;
+
         for (i, row) in req.rows.iter().enumerate() {
             let r = 5 + i as u32;
             ws.cell_mut((1, r)).set_value(&row.item_id);
             ws.cell_mut((2, r)).set_value(&row.item_name);
             ws.cell_mut((3, r)).set_value(&row.unit_id);
             write_row_values(ws, start_col, r, row);
+            if let Some(audit_note) = format_mode_b_audit_note(row) {
+                ws.cell_mut((10, r)).set_value(audit_note);
+                ws.style_mut((10, r)).alignment_mut().set_wrap_text(true);
+            }
+            sum_prev += row.prev_stock_final;
+            sum_nhap += row.nhap_final;
+            sum_ban += row.ban_final;
+            sum_xuat += row.xuat_huy_final;
+            sum_close += row.closing_final;
+            sum_diff += row.diff;
+        }
+
+        // Bold totals row with real SUM formulas and cached results
+        if !req.rows.is_empty() {
+            let last_data_row = 4 + req.rows.len() as u32;
+            let total_row = last_data_row + 1;
+            ws.cell_mut((2, total_row)).set_value("TỔNG CỘNG");
+            for col in 1..=10 {
+                ws.style_mut((col, total_row)).font_mut().set_bold(true);
+                set_solid_fill(ws, (col, total_row), ARGB_HEADER_SUB);
+            }
+            for (col, letter, cached) in [
+                (4u32, "D", sum_prev),
+                (5u32, "E", sum_nhap),
+                (6u32, "F", sum_ban),
+                (7u32, "G", sum_xuat),
+                (8u32, "H", sum_close),
+                (9u32, "I", sum_diff),
+            ] {
+                let clean = if cached.abs() < 1e-9 {
+                    0.0
+                } else {
+                    (cached * 1e6).round() / 1e6
+                };
+                ws.cell_mut((col, total_row))
+                    .set_formula(format!("SUM({letter}5:{letter}{last_data_row})"))
+                    .set_formula_result_number(clean);
+            }
         }
     }
 
@@ -985,8 +1203,15 @@ pub fn export_mode_b_clean(req: &ModeBExportRequest) -> Result<ExportResult, Exc
         0
     };
 
-    umya_spreadsheet::writer::xlsx::write(&book, &req.output_path)
-        .map_err(|e| map_umya_write_error(&req.output_path, e))?;
+    let stage_path = req.output_path.with_extension("fstore_stage.xlsx");
+    if let Err(e) = umya_spreadsheet::writer::xlsx::write(&book, &stage_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(map_umya_write_error(&req.output_path, e));
+    }
+    if let Err(e) = std::fs::rename(&stage_path, &req.output_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(map_write_io_error(&req.output_path, &e));
+    }
 
     Ok(ExportResult {
         session_id: None,
@@ -1056,5 +1281,148 @@ mod tests {
             .collect();
         assert_eq!(non_empty_dates, vec!["MEAT FLOSS BREAD".to_string()]);
         assert_eq!(ws.value((3, 3)).trim(), "1");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_mode_b_atomic_staging_leaves_no_stage_file_when_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let out = std::env::temp_dir().join("fstore_test_mode_b_locked.xlsx");
+        let stage = out.with_extension("fstore_stage.xlsx");
+        std::fs::write(&out, b"dummy").unwrap();
+        let _guard = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&out)
+            .unwrap();
+        let err = export_mode_b_clean(&ModeBExportRequest {
+            output_path: out.clone(),
+            store_name: "fstore".to_string(),
+            reconcile_date: "2026-12-29".to_string(),
+            prev_date_label: Some("2026-12-28".to_string()),
+            write_note_lech: false,
+            rows: Vec::new(),
+            discrepancy_logs: Vec::new(),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("đang được mở bởi Excel"), "unexpected err: {err}");
+        assert!(!stage.exists(), "stage file must not remain after locked error");
+        drop(_guard);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    fn make_test_row(item_id: &str, item_name: &str, diff: f64) -> ReconciliationRow {
+        ReconciliationRow {
+            item_id: item_id.to_string(),
+            item_name: item_name.to_string(),
+            unit_id: "CAI".to_string(),
+            product_group: "BREAD".to_string(),
+            excel_row_index: Some(5),
+            is_new_master_item: false,
+            prev_stock_raw: 0.0,
+            prev_stock_final: 0.0,
+            nhap_raw: 2.0,
+            nhap_final: 2.0,
+            ban_raw: 1.0,
+            ban_final: 1.0,
+            xuat_huy_raw: 0.0,
+            xuat_huy_final: 0.0,
+            xuat_huy_total_raw: 0.0,
+            xuat_huy_kitchen_raw: 0.0,
+            kitchen_loss_breakdown: Vec::new(),
+            closing_raw: 1.0 - diff,
+            closing_final: 1.0 - diff,
+            diff,
+            has_zero_price_rows: false,
+            sales_line_count: 1,
+            unit_price: None,
+            alias_breakdown: Vec::new(),
+            overridden_fields: Vec::new(),
+            override_reason: None,
+        }
+    }
+
+    #[test]
+    fn test_write_note_lech_overwrite_compacts_without_blank_holes_and_preserves_reason_and_pair() {
+        let mut book = umya_spreadsheet::new_file();
+        let d28 = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let d29 = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+
+        let r28 = vec![make_test_row("VN101346", "FRESH CREAM CASTELLA CAKE", 1.0)];
+        let logs28 = vec![DiscrepancyLogInput {
+            item_id: "VN101346".to_string(),
+            item_name: "FRESH CREAM CASTELLA CAKE".to_string(),
+            diff_qty: 1.0,
+            reason_type: "Bán nhầm mã".to_string(),
+            paired_item_id: Some("VN100026".to_string()),
+            note: "Ca tối bấm nhầm".to_string(),
+            resolution_status: Some("chưa xử lý".to_string()),
+        }];
+        let r29 = vec![make_test_row("VN100026", "CHOUX CREAM BREAD", -1.0)];
+        let logs29 = vec![DiscrepancyLogInput {
+            item_id: "VN100026".to_string(),
+            item_name: "CHOUX CREAM BREAD".to_string(),
+            diff_qty: -1.0,
+            reason_type: "Kiểm kê nhầm".to_string(),
+            paired_item_id: None,
+            note: "Chờ kiểm lại".to_string(),
+            resolution_status: Some("chưa xử lý".to_string()),
+        }];
+
+        write_note_lech_flat(&mut book, "NOTE LỆCH", d28, &r28, &logs28);
+        write_note_lech_flat(&mut book, "NOTE LỆCH", d29, &r29, &logs29);
+
+        let ws_before = book.sheet_by_name("NOTE LỆCH").unwrap();
+        assert_eq!(ws_before.value((4, 3)), "Bán nhầm mã: Ca tối bấm nhầm (↔ VN100026)");
+
+        // Resolve 28/12 to 0 discrepancies -> row 3 must NOT stay blank; 29/12 compacts up to row 3
+        let r28_resolved = vec![make_test_row("VN101346", "FRESH CREAM CASTELLA CAKE", 0.0)];
+        write_note_lech_flat(&mut book, "NOTE LỆCH", d28, &r28_resolved, &[]);
+
+        let ws_after = book.sheet_by_name("NOTE LỆCH").unwrap();
+        assert_eq!(ws_after.value((1, 3)), "29/12/2026");
+        assert_eq!(ws_after.value((2, 3)), "CHOUX CREAM BREAD");
+        assert_eq!(ws_after.value((3, 3)), "-1");
+        assert_eq!(ws_after.value((4, 3)), "Kiểm kê nhầm: Chờ kiểm lại");
+        assert_eq!(ws_after.value((1, 4)).trim(), "");
+    }
+
+    #[test]
+    fn test_mode_b_writes_widths_totals_and_override_audit_column() {
+        let out = std::env::temp_dir().join("fstore_test_mode_b_audit.xlsx");
+        let mut r1 = make_test_row("VN102416", "RED BEAN MOCHI MATCHA", 0.0);
+        r1.nhap_raw = 0.0;
+        r1.nhap_final = 4.0;
+        r1.closing_raw = 0.0;
+        r1.closing_final = 3.0;
+        r1.overridden_fields = vec!["nhap".to_string(), "closingStock".to_string()];
+        r1.override_reason = Some("Lỗi BOM xuất kho 48,000".to_string());
+
+        let r2 = make_test_row("VN100026", "CHOUX CREAM BREAD", 1.0);
+        export_mode_b_clean(&ModeBExportRequest {
+            output_path: out.clone(),
+            store_name: "fstore".to_string(),
+            reconcile_date: "2026-12-28".to_string(),
+            prev_date_label: Some("2026-12-27".to_string()),
+            write_note_lech: true,
+            rows: vec![r1, r2],
+            discrepancy_logs: Vec::new(),
+        })
+        .unwrap();
+
+        let book = umya_spreadsheet::reader::xlsx::read(&out).unwrap();
+        let ws = book.sheet_by_name("ĐỐI CHIẾU 28-12-2026").unwrap();
+        assert_eq!(ws.value((10, 3)), "SỬA TAY / GHI CHÚ");
+        let note_j5 = ws.value((10, 5));
+        assert!(note_j5.contains("Nhập 0 → 4"), "got: {note_j5}");
+        assert!(note_j5.contains("Tồn cuối 0 → 3"), "got: {note_j5}");
+        assert!(note_j5.contains("Lỗi BOM xuất kho 48,000"), "got: {note_j5}");
+        assert_eq!(ws.value((2, 7)), "TỔNG CỘNG");
+        assert_eq!(ws.cell((5, 7)).unwrap().formula(), "SUM(E5:E6)");
+        assert_eq!(ws.cell((9, 7)).unwrap().formula(), "SUM(I5:I6)");
+        assert_eq!(ws.value((9, 7)), "1");
+        let _ = std::fs::remove_file(&out);
     }
 }

@@ -169,10 +169,14 @@ export function useSlidingIndicator(
         return;
       }
 
-      const nextX = target.offsetLeft;
-      const nextY = target.offsetTop;
-      const nextW = target.offsetWidth;
-      const nextH = target.offsetHeight;
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const nextX =
+        targetRect.left - containerRect.left + container.scrollLeft;
+      const nextY =
+        targetRect.top - containerRect.top + container.scrollTop;
+      const nextW = targetRect.width;
+      const nextH = targetRect.height;
 
       const shouldAnimate =
         allowAnimate && measuredRef.current && !prefersReducedMotion();

@@ -318,6 +318,8 @@ export interface SessionSummary {
   totalItems: number;
   matchedCount: number;
   discrepancyCount: number;
+  prevSourceDate?: string | null;
+  overriddenCount?: number;
   status: string;
   createdAt: string;
 }

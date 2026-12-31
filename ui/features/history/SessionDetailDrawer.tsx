@@ -29,6 +29,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  OVERRIDE_FIELD_LABELS,
   extractErrorMessage,
   formatDateTimeVn,
   formatDateVn,
@@ -66,6 +72,61 @@ export function SessionDetailDrawer({
   if (!activeDetail) return null;
 
   const { summary, lines, discrepancyLogs, isLatestFinalized } = activeDetail;
+  const overriddenLines = lines.filter((r) => r.overriddenFields.length > 0);
+  const renderAuditCell = (
+    itemId: string,
+    fieldKey: "prevStock" | "nhap" | "ban" | "xuatHuy" | "closingStock",
+    rawVal: number,
+    finalVal: number,
+    isEdited: boolean,
+    kitchenLoss?: number,
+    kitchenBreakdown?: { voucherCode: string; reason: string; quantity: number }[],
+  ) => {
+    const showKitchen = fieldKey === "xuatHuy" && (kitchenLoss ?? 0) > 1e-6;
+    if (!isEdited && !showKitchen) {
+      return (
+        <span className="font-mono tabular-nums">{formatQty(finalVal)}</span>
+      );
+    }
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            className={cn(
+              "inline-flex items-center justify-end gap-1 rounded px-1 py-0.5 font-mono tabular-nums",
+              isEdited &&
+                "bg-[var(--override-bg)] border border-[var(--override-border)] text-[var(--override-fg)] font-semibold",
+              !isEdited && showKitchen && "underline decoration-dotted",
+            )}
+          >
+            {formatQty(finalVal)}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-xs space-y-0.5 text-[11px]">
+          <div className="font-semibold">
+            {OVERRIDE_FIELD_LABELS[fieldKey]} — {itemId}
+          </div>
+          {isEdited ? (
+            <div className="tabular-nums">
+              Số gốc: <strong>{formatQty(rawVal)}</strong> → Sửa tay:{" "}
+              <strong>{formatQty(finalVal)}</strong>
+            </div>
+          ) : null}
+          {showKitchen && kitchenBreakdown ? (
+            <div className="pt-0.5 border-t border-current/20 tabular-nums space-y-0.5">
+              <div>Hủy bếp đã trừ: −{formatQty(kitchenLoss ?? 0)}</div>
+              {kitchenBreakdown.map((k, idx) => (
+                <div key={idx} className="font-mono text-[10px] opacity-85">
+                  • {k.voucherCode} ({k.reason}): −{formatQty(k.quantity)}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </TooltipContent>
+      </Tooltip>
+    );
+  };
 
   const handleReexport = async () => {
     setError(null);
@@ -92,9 +153,9 @@ export function SessionDetailDrawer({
     try {
       const draft = await api.reopenSessionAsDraft(summary.reconcileDate);
       await hydrateFromDraft(draft);
-      setActiveRoute("reconcile");
-      onReopened();
       onClose();
+      onReopened();
+      setActiveRoute("reconcile");
       toast.info(
         `Đã mở ngày ${formatDateVn(summary.reconcileDate)} để chỉnh sửa`,
       );
@@ -121,9 +182,15 @@ export function SessionDetailDrawer({
             </Badge>
           </DialogTitle>
           <DialogDescription className="font-mono tabular-nums">
-            Lưu lúc {formatDateTimeVn(summary.createdAt)} ·{" "}
-            {summary.totalItems} sản phẩm · Khớp {summary.matchedCount} · Bị
+            Lưu lúc {formatDateTimeVn(summary.createdAt)}
+            {summary.prevSourceDate
+              ? ` · Tồn đầu từ ${formatDateVn(summary.prevSourceDate)}`
+              : ""}{" "}
+            · {summary.totalItems} sản phẩm · Khớp {summary.matchedCount} · Bị
             lệch {summary.discrepancyCount}
+            {overriddenLines.length > 0
+              ? ` · Sửa tay ${overriddenLines.length} dòng`
+              : ""}
           </DialogDescription>
         </DialogHeader>
 
@@ -183,19 +250,51 @@ export function SessionDetailDrawer({
                     {r.itemName}
                   </TableCell>
                   <TableCell className="text-xs text-right font-mono tabular-nums">
-                    {formatQty(r.prevStockFinal)}
+                    {renderAuditCell(
+                      r.itemId,
+                      "prevStock",
+                      r.prevStockRaw,
+                      r.prevStockFinal,
+                      r.overriddenFields.includes("prevStock"),
+                    )}
                   </TableCell>
                   <TableCell className="text-xs text-right font-mono tabular-nums">
-                    {formatQty(r.nhapFinal)}
+                    {renderAuditCell(
+                      r.itemId,
+                      "nhap",
+                      r.nhapRaw,
+                      r.nhapFinal,
+                      r.overriddenFields.includes("nhap"),
+                    )}
                   </TableCell>
                   <TableCell className="text-xs text-right font-mono tabular-nums">
-                    {formatQty(r.banFinal)}
+                    {renderAuditCell(
+                      r.itemId,
+                      "ban",
+                      r.banRaw,
+                      r.banFinal,
+                      r.overriddenFields.includes("ban"),
+                    )}
                   </TableCell>
                   <TableCell className="text-xs text-right font-mono tabular-nums">
-                    {formatQty(r.xuatHuyFinal)}
+                    {renderAuditCell(
+                      r.itemId,
+                      "xuatHuy",
+                      r.xuatHuyRaw,
+                      r.xuatHuyFinal,
+                      r.overriddenFields.includes("xuatHuy"),
+                      r.xuatHuyKitchenRaw,
+                      r.kitchenLossBreakdown,
+                    )}
                   </TableCell>
                   <TableCell className="text-xs text-right font-mono tabular-nums">
-                    {formatQty(r.closingFinal)}
+                    {renderAuditCell(
+                      r.itemId,
+                      "closingStock",
+                      r.closingRaw,
+                      r.closingFinal,
+                      r.overriddenFields.includes("closingStock"),
+                    )}
                   </TableCell>
                   <TableCell className="text-right">
                     {r.diff > 1e-6 ? (
@@ -221,6 +320,61 @@ export function SessionDetailDrawer({
               ))}
             </TableBody>
           </Table>
+
+          {overriddenLines.length > 0 ? (
+            <div className="p-3 border-t border-border bg-[var(--override-bg)]/35 space-y-1.5 shrink-0 max-h-32 overflow-y-auto">
+              <div className="text-xs font-semibold text-foreground">
+                Nhật ký sửa tay (
+                <span className="font-mono tabular-nums">
+                  {overriddenLines.length}
+                </span>
+                )
+              </div>
+              {overriddenLines.map((r) => {
+                const changes = (
+                  [
+                    ["prevStock", r.prevStockRaw, r.prevStockFinal],
+                    ["nhap", r.nhapRaw, r.nhapFinal],
+                    ["ban", r.banRaw, r.banFinal],
+                    ["xuatHuy", r.xuatHuyRaw, r.xuatHuyFinal],
+                    ["closingStock", r.closingRaw, r.closingFinal],
+                  ] as const
+                )
+                  .filter(([k]) => r.overriddenFields.includes(k))
+                  .map(
+                    ([k, rawV, finV]) =>
+                      `${OVERRIDE_FIELD_LABELS[k]} ${formatQty(rawV)} → ${formatQty(finV)}`,
+                  )
+                  .join(" · ");
+                return (
+                  <div
+                    key={r.itemId}
+                    className="text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                  >
+                    <span translate="no" className="font-mono font-semibold">
+                      {r.itemId}
+                    </span>
+                    <span className="text-muted-foreground">{r.itemName}</span>
+                    <Badge
+                      variant="outline"
+                      className="font-mono text-[10px] border-[var(--override-border)] bg-[var(--override-bg)] text-[var(--override-fg)]"
+                    >
+                      {changes}
+                    </Badge>
+                    {r.overrideReason?.trim() ? (
+                      <span className="text-foreground">
+                        Lý do: {r.overrideReason}
+                      </span>
+                    ) : (
+                      <span className="text-[var(--diff-surplus-fg)] font-medium">
+                        Chưa ghi lý do
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
 
           {discrepancyLogs.length > 0 ? (
             <div className="p-3 border-t border-border bg-sidebar space-y-1.5 shrink-0">

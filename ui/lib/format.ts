@@ -104,6 +104,41 @@ export function sourceShortLabel(source: string): string {
   }
 }
 
+export function formatProductGroupVn(group: string): string {
+  const map: Record<string, string> = {
+    BREAD: "Bánh mì",
+    PASTRY: "Bánh ngọt",
+    COOKIE_BOX: "Hộp bánh quy",
+    COOKIE: "Bánh quy",
+    WHOLE_CAKE: "Bánh kem nguyên ổ",
+    CAKE_PIECE: "Bánh kem miếng",
+    CASTELLA: "Bông lan Castella",
+    SANDWICH: "Bánh sandwich",
+    DRINK: "Đồ uống",
+    MERCHANDISE: "Hàng phụ trợ",
+    MERCHANSIDE: "Hàng phụ trợ",
+    OTHER: "Khác",
+  };
+  return group
+    .split(/(\s*↔\s*|\s*\/\s*)/)
+    .map((part) => {
+      const key = part.trim().toUpperCase();
+      return map[key] ?? part;
+    })
+    .join("");
+}
+
+export function humanizeWarningMessage(message: string): string {
+  return message
+    .replace(/\bKITCHEN_LOSS\b/g, "Hủy bếp")
+    .replace(/\bKIEMKE\b/g, "Kiểm kê")
+    .replace(/\bNHAP\b/g, "Nhập kho")
+    .replace(/\bSALES\b/g, "Bán hàng")
+    .replace(/\bXUAT\b/g, "Xuất hủy")
+    .replace(/\bBOM\b/g, "định lượng")
+    .replace(/\bSKU\b/g, "mã hàng");
+}
+
 export const DISCREPANCY_REASON_OPTIONS = [
   "Chưa rõ lý do",
   "Bán nhầm mã",

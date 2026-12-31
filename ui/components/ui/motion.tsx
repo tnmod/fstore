@@ -81,6 +81,8 @@ export function PresenceList<T>({
   );
   const timersRef = useRef<Map<string, number>>(new Map());
   const isFirstRenderRef = useRef(true);
+  const getKeyRef = useRef(getKey);
+  getKeyRef.current = getKey;
 
   useEffect(() => {
     return () => {
@@ -97,10 +99,11 @@ export function PresenceList<T>({
       return;
     }
 
+    const keyOf = getKeyRef.current;
     const reduced = prefersReducedMotion();
     const nextMap = new Map<string, T>();
     for (const item of items) {
-      nextMap.set(getKey(item), item);
+      nextMap.set(keyOf(item), item);
     }
 
     const cancelTimer = (key: string) => {
@@ -116,12 +119,18 @@ export function PresenceList<T>({
         cancelTimer(key);
       }
       setEntries(
-        items.map((item) => ({ key: getKey(item), item, status: "present" })),
+        items.map((item) => ({ key: keyOf(item), item, status: "present" })),
       );
       return;
     }
 
     setEntries((prev) => {
+      if (
+        prev.length === items.length &&
+        prev.every((e, idx) => e.key === keyOf(items[idx]) && e.item === items[idx])
+      ) {
+        return prev;
+      }
       const prevByKey = new Map<string, PresenceListItem<T>>();
       for (const e of prev) prevByKey.set(e.key, e);
 
@@ -130,7 +139,7 @@ export function PresenceList<T>({
 
       // Place incoming items in their target order
       for (const item of items) {
-        const key = getKey(item);
+        const key = keyOf(item);
         const existing = prevByKey.get(key);
         if (existing) {
           if (existing.status === "exiting") {
@@ -180,7 +189,7 @@ export function PresenceList<T>({
 
       return nextEntries;
     });
-  }, [items, getKey]);
+  }, [items]);
 
   return (
     <div className={className}>

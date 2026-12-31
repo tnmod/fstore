@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DiscrepancyTab } from "@/features/reconcile/DiscrepancyTab";
 import { ReconcileTable } from "@/features/reconcile/ReconcileTable";
 import { WarningsTab } from "@/features/reconcile/WarningsTab";
+import { humanizeWarningMessage } from "@/lib/format";
 import { useDirection, useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -73,7 +74,11 @@ export function Step2Workspace() {
     const map = new Map<string, string[]>();
     for (const w of result?.warnings ?? []) {
       const list = map.get(w.itemId) ?? [];
-      list.push(w.kind === "BOM_ANOMALY" ? `BOM: ${w.message}` : w.message);
+      list.push(
+        w.kind === "BOM_ANOMALY"
+          ? `Sai định lượng: ${humanizeWarningMessage(w.message)}`
+          : humanizeWarningMessage(w.message),
+      );
       map.set(w.itemId, list);
     }
     return map;
@@ -264,12 +269,12 @@ export function Step2Workspace() {
             tab === "warnings" && "bg-muted/50",
           )}
         >
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex flex-col min-w-0">
             <span className="text-xs text-muted-foreground font-medium whitespace-nowrap">
               Cần kiểm tra
             </span>
-            <span className="text-[10px] text-muted-foreground/80 font-mono tabular-nums hidden xl:inline truncate">
-              (Đã sửa {summary.overriddenCount} · Bỏ qua {summary.excludedCount})
+            <span className="text-[10px] text-muted-foreground/80 font-mono tabular-nums whitespace-nowrap">
+              Đã sửa {summary.overriddenCount} · Bỏ qua {summary.excludedCount}
             </span>
           </div>
           <NumericRoll

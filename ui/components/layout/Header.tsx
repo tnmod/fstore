@@ -164,7 +164,7 @@ export function Header() {
               const clickable = s.id === 1 || Boolean(result);
 
               return (
-                <div key={s.id} className="relative z-10 flex items-center gap-1">
+                <div key={s.id} className="z-10 flex items-center gap-1">
                   <button
                     type="button"
                     disabled={!clickable}
@@ -251,7 +251,7 @@ export function Header() {
                     aria-hidden="true"
                     className="size-1.5 rounded-full bg-[var(--diff-ok-fg)]"
                   />
-                  {formatDateTimeVn(draftSavedAt)}
+                  Đã lưu nháp · {formatDateTimeVn(draftSavedAt)}
                 </span>
               ) : null}
 
@@ -280,8 +280,9 @@ export function Header() {
           <DialogHeader>
             <DialogTitle>Bắt đầu lượt đối chiếu mới?</DialogTitle>
             <DialogDescription>
-              Dữ liệu chưa lưu sẽ được xóa khỏi màn hình để bạn chọn bộ file
-              khác.
+              Dữ liệu chưa xuất trên màn hình sẽ được xóa để bạn chọn bộ file
+              khác. Các ngày đã lưu trong <strong>Lịch sử</strong> vẫn được giữ
+              nguyên.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

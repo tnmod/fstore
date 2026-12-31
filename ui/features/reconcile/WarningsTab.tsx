@@ -30,7 +30,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { formatQty, sourceShortLabel } from "@/lib/format";
+import {
+  formatQty,
+  humanizeWarningMessage,
+  sourceShortLabel,
+} from "@/lib/format";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
 import type { ValidationWarning } from "@/types/fstore";
@@ -112,7 +116,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
         targetItemId,
         sourceNameHint,
         appliesTo: "ALL",
-        note: "Gắn nhanh từ cảnh báo V3",
+        note: "Gộp nhanh từ màn hình Cần kiểm tra",
       });
       const ok = await runReconciliation();
       if (ok) {
@@ -255,7 +259,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                             : "text-xs text-[var(--diff-surplus-fg)] select-text"
                         }
                       >
-                        {w.message}
+                        {humanizeWarningMessage(w.message)}
                       </p>
                     </div>
                     {w.kind === "KITCHEN_LOSS_EXCEEDS_EXPORT" ? (
@@ -342,7 +346,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                         ) : null}
                       </div>
                       <p className="text-xs text-[var(--diff-missing-fg)] select-text">
-                        {w.message}
+                        {humanizeWarningMessage(w.message)}
                       </p>
                     </div>
                     <Button

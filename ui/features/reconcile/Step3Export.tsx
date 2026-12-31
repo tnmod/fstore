@@ -53,6 +53,12 @@ export function Step3Export() {
   const discrepancyNotes = useReconcileStore((s) => s.discrepancyNotes);
   const lastExportResult = useReconcileStore((s) => s.lastExportResult);
   const setLastExportResult = useReconcileStore((s) => s.setLastExportResult);
+  const storedExportMode = useReconcileStore((s) => s.exportMode);
+  const outputPath = useReconcileStore((s) => s.exportOutputPath);
+  const existingDatePolicy = useReconcileStore((s) => s.existingDatePolicy);
+  const writeNoteLech = useReconcileStore((s) => s.writeNoteLech);
+  const allowOverwriteSource = useReconcileStore((s) => s.allowOverwriteSource);
+  const setExportConfig = useReconcileStore((s) => s.setExportConfig);
   const cancelPendingDraftSave = useReconcileStore(
     (s) => s.cancelPendingDraftSave,
   );
@@ -63,6 +69,14 @@ export function Step3Export() {
   const defaultMode: ExportMode = masterWorkbookPath
     ? "modeAAppend"
     : "modeBClean";
+  const exportMode: ExportMode = storedExportMode ?? defaultMode;
+  const setExportMode = (mode: ExportMode) => setExportConfig({ exportMode: mode });
+  const setExistingDatePolicy = (policy: ExistingDatePolicy) =>
+    setExportConfig({ existingDatePolicy: policy });
+  const setWriteNoteLech = (v: boolean) => setExportConfig({ writeNoteLech: v });
+  const setAllowOverwriteSource = (v: boolean) =>
+    setExportConfig({ allowOverwriteSource: v });
+  const setOutputPath = (path: string) => setExportConfig({ exportOutputPath: path });
 
   const recMonth = Number(reconcileDate.split("-")[1]);
   const masterSheetMonth = extractSheetMonth(masterSheetName);
@@ -71,7 +85,6 @@ export function Step3Export() {
     Number.isFinite(recMonth) &&
     masterSheetMonth !== recMonth;
 
-  const [exportMode, setExportMode] = useState<ExportMode>(defaultMode);
   const [customSourcePath, setCustomSourcePath] = useState<string>(
     masterWorkbookPath ?? "",
   );
@@ -79,13 +92,8 @@ export function Step3Export() {
   const [customSourceSheet, setCustomSourceSheet] = useState<string>(
     isCrossMonthMaster ? "" : (masterSheetName ?? ""),
   );
-  const [existingDatePolicy, setExistingDatePolicy] =
-    useState<ExistingDatePolicy>("overwrite");
   const { containerRef: policyTrackRef, indicatorStyle: policyPillStyle } =
     useSlidingIndicator(existingDatePolicy);
-  const [writeNoteLech, setWriteNoteLech] = useState(true);
-  const [allowOverwriteSource, setAllowOverwriteSource] = useState(false);
-  const [outputPath, setOutputPath] = useState("");
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -151,6 +159,7 @@ export function Step3Export() {
   };
 
   const handleFinalize = async () => {
+    if (isExporting) return;
     setError(null);
     if (!outputPath.trim()) {
       const msg = "Vui lòng chọn nơi lưu file Excel trước khi xuất.";
@@ -213,7 +222,7 @@ export function Step3Export() {
       label: "Cách xuất",
       value:
         exportMode === "modeAAppend"
-          ? "Ghi vào file tổng tháng"
+          ? "Bản sao file tổng tháng"
           : "Tạo file Excel riêng",
       mono: false,
     },
@@ -232,7 +241,7 @@ export function Step3Export() {
           ? existingDatePolicy === "overwrite"
             ? "Ghi đè ngày cũ (nếu trùng)"
             : "Thêm cột ngày mới"
-          : "Tạo bảng mới (A:I)",
+          : "Bảng đối chiếu ngày mới",
       mono: false,
     },
     {
@@ -351,8 +360,8 @@ export function Step3Export() {
               [
                 {
                   id: "modeAAppend" as const,
-                  title: "Ghi vào file tổng tháng",
-                  desc: "Ghi thêm cột ngày mới vào file tổng tháng, giữ nguyên toàn bộ bảng và công thức cũ.",
+                  title: "Xuất bản sao file tổng tháng",
+                  desc: "Tạo file bản sao có thêm ngày hôm nay, giữ nguyên bảng và công thức. File gốc KHÔNG bị sửa trừ khi bạn tự tick cho phép ghi đè.",
                 },
                 {
                   id: "modeBClean" as const,

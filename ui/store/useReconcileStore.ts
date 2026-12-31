@@ -26,7 +26,10 @@ export type EditableField =
 const DEFAULT_STORE_NAME = "fstore";
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
 let draftSaveEpoch = 0;
+let hasPendingDraft = false;
 let masterPreviewSeq = 0;
+let ingestSeq = 0;
+let reconcileSeq = 0;
 
 function isAutoMiskeyNote(note: string): boolean {
   return note.startsWith("Nghi ngờ bán nhầm cặp ") || note.startsWith("Nghi ngờ bấm nhầm cặp ");
@@ -157,6 +160,51 @@ function computePairsClient(rows: ReconciliationRow[]): MiskeyPairSuggestion[] {
   return suggestions;
 }
 
+function isNonInteger(val: number): boolean {
+  return Math.abs(val - Math.round(val)) > 1e-6;
+}
+
+function rebuildDecimalWarnings(
+  current: ReconciliationResult,
+  rows: ReconciliationRow[],
+): ReconciliationResult["warnings"] {
+  const nonDecimal = current.warnings.filter(
+    (w) => w.kind !== "DECIMAL_QUANTITY",
+  );
+  let seq = 0;
+  const decimalWarnings: ReconciliationResult["warnings"] = [];
+  for (const row of rows) {
+    const checks: [string, number][] = [
+      ["NHAP", row.nhapFinal],
+      ["SALES", row.banFinal],
+      ["XUAT", row.xuatHuyFinal],
+      ["KIEMKE", row.closingFinal],
+    ];
+    for (const [src, qty] of checks) {
+      if (isNonInteger(qty)) {
+        seq += 1;
+        decimalWarnings.push({
+          id: `V1-DEC-LIVE-${seq}`,
+          kind: "DECIMAL_QUANTITY",
+          severity: "ERROR",
+          itemId: row.itemId,
+          itemName: row.itemName,
+          source: src,
+          message: `Số lượng lẻ (${qty}) ở nguồn ${src} — nghi ngờ lỗi định lượng hoặc nhập sai chi tiết.`,
+          quantity: qty,
+          unitId: row.unitId,
+          masterName: row.itemName,
+          fileNameValue: null,
+          suggestedMasterCode: null,
+          suggestedMasterName: null,
+          similarity: null,
+        });
+      }
+    }
+  }
+  return [...nonDecimal, ...decimalWarnings];
+}
+
 function recomputeResult(
   current: ReconciliationResult,
   overrides: Record<string, OverrideInput>,
@@ -218,9 +266,12 @@ function recomputeResult(
     if (r.overriddenFields.length > 0) overridden++;
   }
 
+  const warnings = rebuildDecimalWarnings(current, rows);
+
   return {
     ...current,
     rows,
+    warnings,
     pairSuggestions: computePairsClient(rows),
     summary: {
       ...current.summary,
@@ -230,6 +281,7 @@ function recomputeResult(
       surplusCount: surplus,
       discrepancyCount: missing + surplus,
       overriddenCount: overridden,
+      warningCount: warnings.length,
     },
   };
 }
@@ -237,6 +289,7 @@ function recomputeResult(
 interface ReconcileState {
   step: 1 | 2 | 3;
   reconcileDate: string;
+  datePinnedByUser: boolean;
   storeName: string;
   sourceMode: SourceMode;
 
@@ -262,6 +315,13 @@ interface ReconcileState {
   result: ReconciliationResult | null;
   lastExportResult: ExportResult | null;
 
+  // Step 3 persisted export preferences
+  exportMode: "modeAAppend" | "modeBClean" | null;
+  exportOutputPath: string;
+  existingDatePolicy: "overwrite" | "appendNew";
+  writeNoteLech: boolean;
+  allowOverwriteSource: boolean;
+
   isLoading: boolean;
   isSavingDraft: boolean;
   draftSavedAt: string | null;
@@ -285,6 +345,10 @@ interface ReconcileState {
     slot: "master" | "nhap" | "sales" | "xuat" | "kitchenLoss" | "kiemke",
     path?: string,
   ) => void;
+  moveFileToDetectedSlot: (
+    fromSlot: "master" | "nhap" | "sales" | "xuat" | "kitchenLoss" | "kiemke",
+    path: string,
+  ) => Promise<void>;
   setSalesSheetName: (sheetName: string) => void;
 
   // Run & Drafts
@@ -292,6 +356,7 @@ interface ReconcileState {
   addMasterItemAndRerun: (item: NewMasterItemInput) => Promise<boolean>;
   saveDraftNow: () => Promise<void>;
   scheduleDraftSave: () => void;
+  flushDraftSave: () => void;
   cancelPendingDraftSave: () => void;
   loadLatestDraft: () => Promise<DraftPayload | null>;
   hydrateFromDraft: (draft: DraftPayload) => Promise<void>;
@@ -307,11 +372,19 @@ interface ReconcileState {
 
   // Step 3 Finalize
   setLastExportResult: (res: ExportResult | null) => void;
+  setExportConfig: (patch: {
+    exportMode?: "modeAAppend" | "modeBClean" | null;
+    exportOutputPath?: string;
+    existingDatePolicy?: "overwrite" | "appendNew";
+    writeNoteLech?: boolean;
+    allowOverwriteSource?: boolean;
+  }) => void;
 }
 
 export const useReconcileStore = create<ReconcileState>((set, get) => ({
   step: 1,
   reconcileDate: todayIsoDate(),
+  datePinnedByUser: false,
   storeName: DEFAULT_STORE_NAME,
   sourceMode: "excel",
 
@@ -337,6 +410,12 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   result: null,
   lastExportResult: null,
 
+  exportMode: null,
+  exportOutputPath: "",
+  existingDatePolicy: "overwrite",
+  writeNoteLech: true,
+  allowOverwriteSource: false,
+
   isLoading: false,
   isSavingDraft: false,
   draftSavedAt: null,
@@ -345,7 +424,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
 
   setStep: (step) => set({ step }),
   setReconcileDate: (reconcileDate) => {
-    set({ reconcileDate });
+    set({ reconcileDate, datePinnedByUser: true });
     get().scheduleDraftSave();
   },
   setSourceMode: (sourceMode) => {
@@ -356,9 +435,11 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
 
   ingestFiles: async (paths, explicitType = null) => {
     if (paths.length === 0) return false;
+    const seq = ++ingestSeq;
     set({ isLoading: true, error: null });
     try {
       const inspected = await api.inspectInputFiles(paths, explicitType);
+      if (seq !== ingestSeq) return false;
       const state = get();
       const nextInspected = { ...state.inspectedFiles };
       let nextMaster = state.masterWorkbookPath;
@@ -372,6 +453,29 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       let nextDate = state.reconcileDate;
       let detectedMasterToLoad: string | null = null;
       const dateCandidates: string[] = [];
+
+      // If this batch introduces daily files for a different date than an existing result,
+      // clear prior multi-file slots so old-day NHẬP/XUẤT files are never silently mixed in.
+      const batchDailyDates = inspected
+        .filter((i) => {
+          const rt = explicitType ?? i.detectedFileType;
+          return rt !== "masterWorkbook" && rt !== "unknown" && Boolean(i.detectedDate);
+        })
+        .map((i) => i.detectedDate as string);
+      const isDateSwitchBatch =
+        !explicitType &&
+        Boolean(state.result) &&
+        !state.datePinnedByUser &&
+        batchDailyDates.length > 0 &&
+        batchDailyDates[0] !== state.result?.reconcileDate;
+      if (isDateSwitchBatch) {
+        nextNhap = [];
+        nextXuat = [];
+        nextKitchenLoss = [];
+        nextSales = null;
+        nextSalesSheet = null;
+        nextKiemKe = null;
+      }
 
       for (const info of inspected) {
         nextInspected[info.path] = info;
@@ -411,15 +515,14 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         }
       }
 
-      // Auto-fill reconcileDate from detected daily files, and clear stale Step 2 edits
-      // when importing files for a different day so old overrides never bleed into the new day.
-      let switchingDate = false;
+      // Auto-fill reconcileDate from detected daily files ONLY when user has not pinned
+      // a date manually (or when switching date from an already-computed result).
+      const switchingDate = isDateSwitchBatch;
       if (dateCandidates.length > 0) {
-        if (!state.result) {
+        if (switchingDate) {
           nextDate = dateCandidates[0];
-        } else if (state.result.reconcileDate !== dateCandidates[0]) {
+        } else if (!state.result && !state.datePinnedByUser) {
           nextDate = dateCandidates[0];
-          switchingDate = true;
         }
       }
 
@@ -441,6 +544,8 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
               addedMasterItems: [],
               result: null,
               lastExportResult: null,
+              exportMode: null,
+              exportOutputPath: "",
             }
           : {}),
         isLoading: false,
@@ -452,6 +557,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       get().scheduleDraftSave();
       return !get().error;
     } catch (err) {
+      if (seq !== ingestSeq) return false;
       set({ error: extractErrorMessage(err), isLoading: false });
       return false;
     }
@@ -502,6 +608,9 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   },
 
   removeInputFile: (slot, path) => {
+    if (slot === "master") {
+      masterPreviewSeq += 1;
+    }
     set((s) => {
       if (slot === "master") {
         return {
@@ -530,12 +639,18 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
     get().scheduleDraftSave();
   },
 
+  moveFileToDetectedSlot: async (fromSlot, path) => {
+    get().removeInputFile(fromSlot, path);
+    await get().ingestFiles([path], null);
+  },
+
   setSalesSheetName: (salesSheetName) => {
     set({ salesSheetName });
     get().scheduleDraftSave();
   },
 
   runReconciliation: async () => {
+    const seq = ++reconcileSeq;
     const s = get();
     set({ isLoading: true, error: null, lastExportResult: null });
     try {
@@ -554,10 +669,12 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         overrides: s.overrides,
         addedMasterItems: s.addedMasterItems,
       });
+      if (seq !== reconcileSeq) return false;
       set({ result, step: 2, isLoading: false, hasDraftBanner: false });
       await get().saveDraftNow();
       return true;
     } catch (err) {
+      if (seq !== reconcileSeq) return false;
       set({ error: extractErrorMessage(err), isLoading: false });
       return false;
     }
@@ -579,6 +696,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       clearTimeout(draftTimer);
       draftTimer = null;
     }
+    hasPendingDraft = false;
     const epoch = draftSaveEpoch;
     set({ isSavingDraft: true });
     try {
@@ -611,17 +729,28 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   },
 
   scheduleDraftSave: () => {
+    hasPendingDraft = true;
     if (draftTimer) clearTimeout(draftTimer);
     const epoch = draftSaveEpoch;
     draftTimer = setTimeout(() => {
       draftTimer = null;
       if (epoch !== draftSaveEpoch) return;
       void get().saveDraftNow();
-    }, 800);
+    }, 250);
+  },
+
+  flushDraftSave: () => {
+    if (!hasPendingDraft && !draftTimer) return;
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    void get().saveDraftNow();
   },
 
   cancelPendingDraftSave: () => {
     draftSaveEpoch += 1;
+    hasPendingDraft = false;
     if (draftTimer) {
       clearTimeout(draftTimer);
       draftTimer = null;
@@ -654,6 +783,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
 
     set({
       reconcileDate: draft.reconcileDate,
+      datePinnedByUser: false,
       storeName: draft.storeName || DEFAULT_STORE_NAME,
       sourceMode: draft.sourceMode,
       masterWorkbookPath: draft.masterWorkbookPath ?? null,
@@ -694,10 +824,14 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   clearDraftBanner: () => set({ hasDraftBanner: false }),
 
   resetSession: () => {
+    masterPreviewSeq += 1;
+    ingestSeq += 1;
+    reconcileSeq += 1;
     get().cancelPendingDraftSave();
     set({
       step: 1,
       reconcileDate: todayIsoDate(),
+      datePinnedByUser: false,
       sourceMode: "excel",
       masterWorkbookPath: null,
       masterPreview: null,
@@ -716,6 +850,11 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       addedMasterItems: [],
       result: null,
       lastExportResult: null,
+      exportMode: null,
+      exportOutputPath: "",
+      existingDatePolicy: "overwrite",
+      writeNoteLech: true,
+      allowOverwriteSource: false,
       isSavingDraft: false,
       draftSavedAt: null,
       hasDraftBanner: false,
@@ -896,4 +1035,6 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
     }
     set({ lastExportResult });
   },
+
+  setExportConfig: (patch) => set((s) => ({ ...s, ...patch })),
 }));
