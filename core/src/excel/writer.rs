@@ -11,9 +11,10 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::engine::normalize::normalize_code;
-use crate::excel::reader::parse_date_str;
+use crate::excel::reader::{parse_date_str, pick_month_number, strip_vi_diacritics};
 use crate::models::{
     DiscrepancyLogInput, ExistingDatePolicy, ExportResult, ReconciliationRow,
+    RolloverMonthPreview, RolloverMonthResult, SkuAlias, SystemTaskEntry,
 };
 
 // Synchronized ARGB palette (matches approved spec §5.4 & §5.5B)
@@ -40,6 +41,8 @@ pub enum ExcelWriteError {
     WriteFailed { file_name: String, detail: String },
     #[error("Ngày đối chiếu không hợp lệ: {0}")]
     InvalidDate(String),
+    #[error("Không thể tạo tháng mới: {0}")]
+    RolloverFailed(String),
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +57,10 @@ pub struct ModeAExportRequest {
     pub allow_overwrite_source: bool,
     pub rows: Vec<ReconciliationRow>,
     pub discrepancy_logs: Vec<DiscrepancyLogInput>,
+    pub aliases: Vec<SkuAlias>,
+    pub prev_system_tasks: Vec<SystemTaskEntry>,
+    pub current_system_tasks: Vec<SystemTaskEntry>,
+    pub include_kitchen_loss_in_monthly_export: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -858,9 +865,10 @@ fn write_note_lech_flat(
         return 0;
     }
 
-    // Find last non-empty row in A:E only
-    let mut last_ae_row: u32 = 2;
-    for r in 3..=ws.highest_row() {
+    // Find last non-empty row in A:E strictly below any merged col-A header/block
+    // so new flat rows never collide with header merges like A3:A7 on rolled sheets.
+    let mut last_ae_row: u32 = max_merged_a_row;
+    for r in (max_merged_a_row + 1)..=ws.highest_row() {
         let has_ae = (1..=5).any(|col| !ws.value((col, r)).trim().is_empty());
         if has_ae {
             last_ae_row = r;
@@ -1042,6 +1050,37 @@ pub fn export_mode_a_append(req: &ModeAExportRequest) -> Result<ExportResult, Ex
         0
     };
 
+    // Phase 2: Automatic NHIỆM VỤ HỆ THỐNG (H:P) sync on NOTE LỆCH THÁNG {m}
+    let system_tasks_written = if req.write_note_lech {
+        let note_sheet = find_note_lech_sheet_name(&book, rec_date.month())
+            .unwrap_or_else(|| format!("NOTE LỆCH THÁNG {}", rec_date.month()));
+        sync_system_tasks_hp(
+            &mut book,
+            &note_sheet,
+            &req.prev_system_tasks,
+            &req.current_system_tasks,
+        )
+    } else {
+        0
+    };
+
+    // Phase 1: Automatic Kitchen Loss Matrix Sync (HỦY BÁNH BẾP T{m})
+    let (
+        kitchen_loss_sheet_name,
+        kitchen_loss_rows_written,
+        kitchen_loss_new_rows_added,
+        monthly_kitchen_totals,
+    ) = sync_kitchen_loss_matrix(&mut book, rec_date, &req.rows, &req.aliases);
+
+    // Phase 3: Automatic Monthly Summary Block (D:I) & Header Hygiene on THÁNG {m}
+    let monthly_summary_rows_updated = refresh_monthly_summary_di(
+        &mut book,
+        &req.sheet_name,
+        rec_date,
+        req.include_kitchen_loss_in_monthly_export,
+        &monthly_kitchen_totals,
+    );
+
     // Write umya output to a staging file so `req.source_path` stays completely untouched
     // even when `allow_overwrite_source == true` and `source_path == output_path`.
     let stage_path = req.output_path.with_extension("fstore_stage.xlsx");
@@ -1068,7 +1107,969 @@ pub fn export_mode_a_append(req: &ModeAExportRequest) -> Result<ExportResult, Ex
         written_col_range,
         note_rows_written,
         new_master_rows_added,
+        kitchen_loss_sheet_name,
+        kitchen_loss_rows_written,
+        kitchen_loss_new_rows_added,
+        system_tasks_written,
+        monthly_summary_rows_updated,
         warnings: Vec::new(),
+    })
+}
+
+// =============================================================================
+// Phase 1, 2, 3 & 4 Helpers
+// =============================================================================
+
+fn fold_upper_ascii(s: &str) -> String {
+    strip_vi_diacritics(&s.trim().to_lowercase()).to_uppercase()
+}
+
+fn round6_w(val: f64) -> f64 {
+    let r = (val * 1e6).round() / 1e6;
+    if r == 0.0 {
+        0.0
+    } else {
+        r
+    }
+}
+
+fn extract_trailing_month_num(folded: &str) -> Option<u32> {
+    let bytes = folded.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 && !bytes[i - 1].is_ascii_digit() {
+        i -= 1;
+    }
+    let end = i;
+    while i > 0 && bytes[i - 1].is_ascii_digit() {
+        i -= 1;
+    }
+    if i == end {
+        return None;
+    }
+    let m = folded[i..end].parse::<u32>().ok()?;
+    (1..=12).contains(&m).then_some(m)
+}
+
+fn sheet_names_of(book: &umya_spreadsheet::Workbook) -> Vec<String> {
+    (0..book.sheet_count())
+        .filter_map(|i| book.sheet(i).ok().map(|s| s.name().to_string()))
+        .collect()
+}
+
+pub fn find_kitchen_loss_sheet_name(
+    book: &umya_spreadsheet::Workbook,
+    month: u32,
+) -> Option<String> {
+    for name in sheet_names_of(book) {
+        let folded = fold_upper_ascii(&name);
+        if folded.contains("HUY") && folded.contains("BEP") {
+            if extract_trailing_month_num(&folded) == Some(month) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+pub fn find_note_lech_sheet_name(
+    book: &umya_spreadsheet::Workbook,
+    month: u32,
+) -> Option<String> {
+    for name in sheet_names_of(book) {
+        let folded = fold_upper_ascii(&name);
+        if folded.contains("NOTE") && folded.contains("LECH") {
+            if extract_trailing_month_num(&folded) == Some(month) {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_kitchen_canonical(
+    code: &str,
+    aliases: &[SkuAlias],
+    existing_rows: &std::collections::HashMap<String, u32>,
+) -> String {
+    let norm = normalize_code(code);
+    if existing_rows.contains_key(&norm) {
+        return norm;
+    }
+    for a in aliases {
+        if normalize_code(&a.source_code) == norm {
+            let scope = a.applies_to.trim().to_uppercase();
+            if scope == "ALL" || scope == "XUAT" || scope == "KITCHEN_LOSS" {
+                let target = normalize_code(&a.target_item_id);
+                if target != norm {
+                    return target;
+                }
+            }
+        }
+    }
+    norm
+}
+
+fn parse_cell_num(ws: &Worksheet, coord: (u32, u32)) -> f64 {
+    let raw = ws.value(coord);
+    let trimmed = raw.trim().replace(',', ".");
+    trimmed.parse::<f64>().unwrap_or(0.0)
+}
+
+/// Phase 1: Sync daily kitchen-loss quantities into `HỦY BÁNH BẾP T{m}`.
+/// Returns `(sheet_name_opt, rows_written, new_rows_added, monthly_totals_by_sku)`.
+pub fn sync_kitchen_loss_matrix(
+    book: &mut umya_spreadsheet::Workbook,
+    rec_date: NaiveDate,
+    rows: &[ReconciliationRow],
+    aliases: &[SkuAlias],
+) -> (Option<String>, usize, usize, std::collections::HashMap<String, f64>) {
+    let Some(sheet_name) = find_kitchen_loss_sheet_name(book, rec_date.month()) else {
+        return (None, 0, 0, std::collections::HashMap::new());
+    };
+    let day_num = rec_date.day();
+    let day_col = 2 + day_num; // day 1 -> C (3), day 23 -> Y (25), day 25 -> AA (27), day 31 -> AG (33)
+
+    let ws = book.sheet_by_name_mut(&sheet_name).unwrap();
+    let mut existing_rows: std::collections::HashMap<String, u32> =
+        std::collections::HashMap::new();
+    let mut last_sku_row: u32 = 1;
+    let highest_row = ws.highest_row();
+    for r in 2..=highest_row {
+        let code = normalize_code(&ws.value((1, r)));
+        if !code.is_empty() && code != "-" {
+            existing_rows.entry(code).or_insert(r);
+            last_sku_row = r;
+        }
+    }
+
+    // 1. Overwrite idempotency: clear all existing SKU values in day `d`'s column first.
+    if last_sku_row >= 2 {
+        for r in 2..=last_sku_row {
+            if existing_rows.values().any(|&er| er == r) {
+                ws.cell_mut((day_col, r)).set_value("");
+            }
+        }
+    }
+
+    // 2. Aggregate kitchen-loss quantities by canonical SKU (alias resolution first).
+    let mut aggregated: std::collections::BTreeMap<String, (String, f64)> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        if row.xuat_huy_kitchen_raw > 1e-6 {
+            let canonical = resolve_kitchen_canonical(&row.item_id, aliases, &existing_rows);
+            let entry = aggregated
+                .entry(canonical.clone())
+                .or_insert_with(|| (row.item_name.clone(), 0.0));
+            entry.1 = round6_w(entry.1 + row.xuat_huy_kitchen_raw);
+        }
+    }
+
+    // 3. Write day quantities & append unseen kitchen-loss SKUs cleanly at bottom.
+    let mut rows_written = 0usize;
+    let mut new_rows_added = 0usize;
+    for (code, (name, qty)) in &aggregated {
+        if *qty <= 1e-6 {
+            continue;
+        }
+        let target_row = if let Some(&r) = existing_rows.get(code) {
+            r
+        } else {
+            let prev_row = last_sku_row;
+            last_sku_row += 1;
+            let r = last_sku_row;
+            if prev_row >= 2 {
+                for col in 1..=34u32 {
+                    if let Some(style) = ws.cell((col, prev_row)).map(|c| c.style().clone()) {
+                        ws.cell_mut((col, r)).set_style(style);
+                    }
+                }
+                if let Some(h) = ws.row_dimension(prev_row).map(|d| d.height()) {
+                    if h > 0.0 {
+                        ws.row_dimension_mut(r).set_height(h);
+                    }
+                }
+            }
+            ws.cell_mut((1, r)).set_value(code);
+            ws.cell_mut((2, r)).set_value(name);
+            existing_rows.insert(code.clone(), r);
+            new_rows_added += 1;
+            r
+        };
+        ws.cell_mut((day_col, target_row)).set_value_number(*qty);
+        rows_written += 1;
+    }
+
+    // 4. Formula hygiene on column AH (34) for every SKU row: =SUM(C{r}:AG{r}) + exact cached sum.
+    let mut monthly_totals = std::collections::HashMap::new();
+    for (code, &r) in existing_rows.iter() {
+        let mut sum = 0.0;
+        for c in 3..=33u32 {
+            sum += parse_cell_num(ws, (c, r));
+        }
+        let clean_sum = round6_w(sum);
+        ws.cell_mut((34, r))
+            .set_formula(format!("SUM(C{r}:AG{r})"))
+            .set_formula_result_number(clean_sum);
+        monthly_totals.insert(code.clone(), clean_sum);
+    }
+
+    (Some(sheet_name), rows_written, new_rows_added, monthly_totals)
+}
+
+/// Phase 2: Build deduplicated `NHIỆM VỤ HỆ THỐNG` tasks from confirmed `+k / -k` miskey pairs.
+/// Direction rule (verified from real 22/12 & 23/12 store workbooks):
+/// `-k` (surplus/yellow) -> `BÁN`, `+k` (missing/red) -> `BẤM`, `k` -> `SỐ LƯỢNG`.
+pub fn extract_system_tasks_from_logs(
+    rows: &[ReconciliationRow],
+    logs: &[DiscrepancyLogInput],
+) -> Vec<SystemTaskEntry> {
+    let row_map: std::collections::HashMap<String, &ReconciliationRow> = rows
+        .iter()
+        .map(|r| (normalize_code(&r.item_id), r))
+        .collect();
+    let log_map: std::collections::HashMap<String, &DiscrepancyLogInput> = logs
+        .iter()
+        .map(|l| (normalize_code(&l.item_id), l))
+        .collect();
+
+    let mut seen_pairs = std::collections::HashSet::new();
+    let mut tasks = Vec::new();
+    for log in logs {
+        if !log.push_to_system_tasks {
+            continue;
+        }
+        let Some(ref paired_raw) = log.paired_item_id else {
+            continue;
+        };
+        let a = normalize_code(&log.item_id);
+        let b = normalize_code(paired_raw);
+        if a.is_empty() || b.is_empty() || a == b {
+            continue;
+        }
+        let key = if a < b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+        if !seen_pairs.insert(key) {
+            continue;
+        }
+        // Respect opt-out on either side of the confirmed pair.
+        if let Some(other_log) = log_map.get(&b) {
+            if !other_log.push_to_system_tasks {
+                continue;
+            }
+        }
+        let diff_a = row_map.get(&a).map(|r| r.diff).unwrap_or(log.diff_qty);
+        let diff_b = row_map
+            .get(&b)
+            .map(|r| r.diff)
+            .or_else(|| log_map.get(&b).map(|l| l.diff_qty))
+            .unwrap_or(-diff_a);
+        let name_a = row_map
+            .get(&a)
+            .map(|r| r.item_name.clone())
+            .unwrap_or_else(|| log.item_name.clone());
+        let name_b = row_map
+            .get(&b)
+            .map(|r| r.item_name.clone())
+            .or_else(|| log_map.get(&b).map(|l| l.item_name.clone()))
+            .unwrap_or_else(|| b.clone());
+
+        let (sell_sku, sell_name, press_sku, press_name, qty) = if diff_a < -1e-6 && diff_b > 1e-6 {
+            (a, name_a, b, name_b, diff_a.abs().min(diff_b.abs()))
+        } else if diff_b < -1e-6 && diff_a > 1e-6 {
+            (b, name_b, a, name_a, diff_a.abs().min(diff_b.abs()))
+        } else {
+            continue;
+        };
+        let clean_qty = round6_w(qty);
+        if clean_qty <= 1e-6 {
+            continue;
+        }
+        tasks.push(SystemTaskEntry {
+            sell_sku,
+            sell_name,
+            press_sku,
+            press_name,
+            qty: clean_qty,
+        });
+    }
+    tasks
+}
+
+fn ensure_system_tasks_headers(ws: &mut Worksheet) {
+    let has_header = !ws.value((8, 1)).trim().is_empty() || !ws.value((8, 3)).trim().is_empty();
+    if has_header {
+        return;
+    }
+    ws.cell_mut((8, 1)).set_value("NHIỆM VỤ HỆ THỐNG");
+    ws.style_mut((8, 1)).font_mut().set_bold(true);
+    set_solid_fill(ws, (8, 1), ARGB_HEADER_COL_DAY);
+    set_center(ws, (8, 1));
+    ws.cell_mut((16, 1)).set_value("SỐ LƯỢNG");
+    ws.style_mut((16, 1)).font_mut().set_bold(true);
+    set_solid_fill(ws, (16, 1), ARGB_HEADER_COL_DAY);
+    set_center(ws, (16, 1));
+    ws.cell_mut((8, 3)).set_value("BÁN");
+    ws.style_mut((8, 3)).font_mut().set_bold(true);
+    set_solid_fill(ws, (8, 3), ARGB_HEADER_SUB);
+    set_center(ws, (8, 3));
+    ws.cell_mut((12, 3)).set_value("BẤM");
+    ws.style_mut((12, 3)).font_mut().set_bold(true);
+    set_solid_fill(ws, (12, 3), ARGB_HEADER_SUB);
+    set_center(ws, (12, 3));
+    ws.add_merge_cells("H1:O2");
+    ws.add_merge_cells("P1:P3");
+    ws.add_merge_cells("H3:K3");
+    ws.add_merge_cells("L3:O3");
+}
+
+fn task_matches_row(existing: &(String, String, f64), task: &SystemTaskEntry) -> bool {
+    existing.0.trim().eq_ignore_ascii_case(task.sell_name.trim())
+        && existing.1.trim().eq_ignore_ascii_case(task.press_name.trim())
+        && (existing.2 - task.qty).abs() < 1e-6
+}
+
+/// Phase 2: Sync `NHIỆM VỤ HỆ THỐNG` (`H:P`) idempotently without disturbing `A:E` or other days' tasks.
+pub fn sync_system_tasks_hp(
+    book: &mut umya_spreadsheet::Workbook,
+    note_sheet_name: &str,
+    prev_tasks: &[SystemTaskEntry],
+    current_tasks: &[SystemTaskEntry],
+) -> usize {
+    if book.sheet_by_name(note_sheet_name).is_err() {
+        return 0;
+    }
+    let ws = book.sheet_by_name_mut(note_sheet_name).unwrap();
+    let has_hp_header = !ws.value((8, 1)).trim().is_empty() || !ws.value((8, 3)).trim().is_empty();
+    if !has_hp_header && current_tasks.is_empty() && prev_tasks.is_empty() {
+        return 0;
+    }
+    if !has_hp_header && !current_tasks.is_empty() {
+        ensure_system_tasks_headers(ws);
+    }
+
+    // Snapshot row 4 H..P cell styles as template before clearing
+    let template_styles: Vec<Option<umya_spreadsheet::Style>> = (8..=16u32)
+        .map(|c| ws.cell((c, 4)).map(|cell| cell.style().clone()))
+        .collect();
+    let highest_row = ws.highest_row().max(4);
+
+    // 1. Read existing H:P rows (starting at row 4)
+    let mut existing_rows: Vec<(String, String, f64)> = Vec::new();
+    for r in 4..=highest_row {
+        let sell = ws.value((8, r)).trim().to_string();
+        let press = ws.value((12, r)).trim().to_string();
+        let qty_raw = ws.value((16, r)).trim().to_string();
+        if !sell.is_empty() || !press.is_empty() || !qty_raw.is_empty() {
+            let qty = qty_raw.replace(',', ".").parse::<f64>().unwrap_or(0.0);
+            existing_rows.push((sell, press, round6_w(qty)));
+        }
+    }
+
+    // 2. Remove at most 1 matching row per previously exported task for this date
+    for pt in prev_tasks {
+        if let Some(pos) = existing_rows.iter().position(|row| task_matches_row(row, pt)) {
+            existing_rows.remove(pos);
+        }
+    }
+
+    // 3. Append current day's confirmed tasks
+    let mut written = 0usize;
+    for ct in current_tasks {
+        existing_rows.push((ct.sell_name.clone(), ct.press_name.clone(), round6_w(ct.qty)));
+        written += 1;
+    }
+
+    // 4. Prune ONLY H{r}:K{r} / L{r}:O{r} merges for data rows r >= 4 (keep ALL header & A:E merges intact!)
+    let keep_merges: Vec<String> = ws
+        .merge_cells()
+        .iter()
+        .filter_map(|m| {
+            let rng = m.range();
+            let keep = match parse_merge_bounds(&rng) {
+                Some((c1, r1, c2, _r2)) => !(c1 >= 8 && c2 <= 16 && r1 >= 4),
+                None => true,
+            };
+            keep.then_some(rng)
+        })
+        .collect();
+    ws.merge_cells_mut().clear();
+    for rng in keep_merges {
+        ws.add_merge_cells(rng);
+    }
+
+    // 5. Clear old H:P data cells
+    for r in 4..=highest_row {
+        for col in 8..=16u32 {
+            ws.cell_mut((col, r)).set_value("");
+            clear_fill(ws, (col, r));
+        }
+    }
+
+    // 6. Write compacted rows starting at row 4 with H{r}:K{r} & L{r}:O{r} merges
+    for (idx, (sell, press, qty)) in existing_rows.iter().enumerate() {
+        let r = 4 + idx as u32;
+        for (offset, style_opt) in template_styles.iter().enumerate() {
+            if let Some(st) = style_opt {
+                ws.cell_mut((8 + offset as u32, r)).set_style(st.clone());
+            }
+        }
+        ws.cell_mut((8, r)).set_value(sell);
+        ws.cell_mut((12, r)).set_value(press);
+        ws.cell_mut((16, r)).set_value_number(*qty);
+        ws.add_merge_cells(format!("H{r}:K{r}"));
+        ws.add_merge_cells(format!("L{r}:O{r}"));
+    }
+
+    written
+}
+
+/// Phase 3: Refresh monthly summary block `D:I` and repair `D1` / `D3` headers on `THÁNG {m}`.
+pub fn refresh_monthly_summary_di(
+    book: &mut umya_spreadsheet::Workbook,
+    sheet_name: &str,
+    rec_date: NaiveDate,
+    include_kitchen_loss: bool,
+    monthly_kitchen_totals: &std::collections::HashMap<String, f64>,
+) -> usize {
+    let Ok(ws) = book.sheet_by_name_mut(sheet_name) else {
+        return 0;
+    };
+
+    // Header hygiene: D1 = THÁNG {m}/{yyyy}, D3 = TỒN {last_day_prev_month}
+    let prev_last = NaiveDate::from_ymd_opt(rec_date.year(), rec_date.month(), 1)
+        .unwrap()
+        - Duration::days(1);
+    ws.cell_mut((4, 1))
+        .set_value(format!("THÁNG {}/{}", rec_date.month(), rec_date.year()));
+    ws.cell_mut((4, 3))
+        .set_value(format!("TỒN {:02}/{:02}", prev_last.day(), prev_last.month()));
+
+    let highest_row = ws.highest_row();
+    let max_col = ws.highest_column();
+
+    // Find all SKU rows
+    let mut sku_rows: Vec<(u32, String)> = Vec::new();
+    for r in 5..=highest_row {
+        let code = normalize_code(&ws.value((1, r)));
+        if !code.is_empty() && code != "-" {
+            sku_rows.push((r, code));
+        }
+    }
+    if sku_rows.is_empty() {
+        return 0;
+    }
+
+    // Collect all populated 6-column day blocks (J..)
+    let mut blocks: Vec<(NaiveDate, u32)> = Vec::new();
+    let mut c: u32 = 10;
+    while c + 5 <= max_col {
+        let h1 = ws.value((c, 3)).to_uppercase();
+        let h6 = ws.value((c + 5, 3)).to_uppercase();
+        if (h1.contains("TỒN") || h1.contains("TON"))
+            && (h6.contains("CHÊNH") || h6.contains("CHENH") || h6.contains("LỆCH"))
+        {
+            let has_activity = sku_rows
+                .iter()
+                .any(|(r, _)| (1..=4u32).any(|off| !ws.value((c + off, *r)).trim().is_empty()));
+            if has_activity {
+                let d = ws_parse_date(ws, c + 1, 2, rec_date.year())
+                    .or_else(|| ws_parse_date(ws, c, 1, rec_date.year()))
+                    .unwrap_or(rec_date);
+                blocks.push((d, c));
+            }
+            c += 6;
+        } else {
+            break;
+        }
+    }
+    if blocks.is_empty() {
+        return 0;
+    }
+    // Sort chronologically so out-of-order exports still pick earliest opening & latest closing!
+    blocks.sort_by_key(|(d, col)| (*d, *col));
+    let first_col = blocks.first().unwrap().1;
+    let last_col = blocks.last().unwrap().1;
+
+    let mut updated = 0usize;
+    for (r, code) in sku_rows {
+        let has_any = blocks
+            .iter()
+            .any(|(_, bc)| (0..=4u32).any(|off| !ws.value((bc + off, r)).trim().is_empty()));
+        if !has_any {
+            continue;
+        }
+        let open_d = round6_w(parse_cell_num(ws, (first_col, r)));
+        let sum_e = round6_w(blocks.iter().map(|(_, bc)| parse_cell_num(ws, (bc + 1, r))).sum());
+        let sum_f = round6_w(blocks.iter().map(|(_, bc)| parse_cell_num(ws, (bc + 2, r))).sum());
+        let sum_xuat_net: f64 = blocks.iter().map(|(_, bc)| parse_cell_num(ws, (bc + 3, r))).sum();
+        let kitchen_add = if include_kitchen_loss {
+            *monthly_kitchen_totals.get(&code).unwrap_or(&0.0)
+        } else {
+            0.0
+        };
+        let sum_g = round6_w(sum_xuat_net + kitchen_add);
+        let close_h = round6_w(parse_cell_num(ws, (last_col + 4, r)));
+        let diff_i = round6_w(open_d + sum_e - sum_f - sum_g - close_h);
+
+        ws.cell_mut((4, r)).set_value_number(open_d);
+        ws.cell_mut((5, r)).set_value_number(sum_e);
+        ws.cell_mut((6, r)).set_value_number(sum_f);
+        ws.cell_mut((7, r)).set_value_number(sum_g);
+        ws.cell_mut((8, r)).set_value_number(close_h);
+        ws.cell_mut((9, r))
+            .set_formula(format!("D{r}+E{r}-F{r}-G{r}-H{r}"))
+            .set_formula_result_number(diff_i);
+        updated += 1;
+    }
+
+    updated
+}
+
+fn infer_sheet_year_month(ws: &Worksheet, fallback_name: &str) -> (i32, u32) {
+    let month = pick_month_number(fallback_name).unwrap_or_else(|| chrono::Local::now().month());
+    let d1 = ws.value((4, 1));
+    let mut year = d1
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|tok| (tok.len() == 4).then(|| tok.parse::<i32>().ok()).flatten())
+        .find(|&y| (2000..=2100).contains(&y))
+        .unwrap_or(0);
+    if year == 0 {
+        // Scan row 2 day block headers
+        let mut c: u32 = 10;
+        while c + 1 <= ws.highest_column() {
+            if let Some(d) = ws_parse_date(ws, c + 1, 2, chrono::Local::now().year()) {
+                year = d.year();
+                break;
+            }
+            c += 6;
+        }
+    }
+    if year == 0 {
+        year = chrono::Local::now().year();
+    }
+    (year, month)
+}
+
+fn find_latest_day_closing_col(ws: &Worksheet, fallback_year: i32) -> (Option<u32>, Option<String>) {
+    let max_col = ws.highest_column();
+    let mut last_start: Option<u32> = None;
+    let mut last_date: Option<NaiveDate> = None;
+    let mut c: u32 = 10;
+    while c + 5 <= max_col {
+        let h1 = ws.value((c, 3)).to_uppercase();
+        let h6 = ws.value((c + 5, 3)).to_uppercase();
+        if (h1.contains("TỒN") || h1.contains("TON"))
+            && (h6.contains("CHÊNH") || h6.contains("CHENH") || h6.contains("LỆCH"))
+        {
+            let has_data = (5..=ws.highest_row()).any(|r| {
+                (0..=4u32).any(|off| !ws.value((c + off, r)).trim().is_empty())
+            });
+            if has_data {
+                last_start = Some(c);
+                last_date = ws_parse_date(ws, c + 1, 2, fallback_year)
+                    .or_else(|| ws_parse_date(ws, c, 1, fallback_year));
+            }
+            c += 6;
+        } else {
+            break;
+        }
+    }
+    (
+        last_start.map(|sc| sc + 4),
+        last_date.map(|d| d.format("%Y-%m-%d").to_string()),
+    )
+}
+
+fn find_source_month_sheet(book: &umya_spreadsheet::Workbook, requested: Option<&str>) -> Result<String, ExcelWriteError> {
+    if let Some(name) = requested.filter(|s| !s.trim().is_empty()) {
+        if book.sheet_by_name(name).is_ok() {
+            return Ok(name.to_string());
+        }
+        return Err(ExcelWriteError::MonthSheetMissing {
+            sheet: name.to_string(),
+        });
+    }
+    let mut candidates: Vec<(i32, u32, usize, String)> = sheet_names_of(book)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, name)| {
+            let m = pick_month_number(&name)?;
+            let sh = book.sheet_by_name(&name).ok()?;
+            let (y, _) = infer_sheet_year_month(sh, &name);
+            Some((y, m, idx, name))
+        })
+        .collect();
+    candidates.sort_by_key(|(y, m, idx, _)| (*y, *m, *idx));
+    candidates
+        .last()
+        .map(|(_, _, _, n)| n.clone())
+        .ok_or_else(|| ExcelWriteError::RolloverFailed(
+            "Không tìm thấy sheet tháng nào (ví dụ: THÁNG 12) trong file Excel.".to_string(),
+        ))
+}
+
+/// Phase 4: Preview next-month rollover without modifying any file.
+pub fn preview_rollover_month_wb(
+    source_path: &Path,
+    source_sheet_name: Option<&str>,
+    target_month_override: Option<u32>,
+    target_year_override: Option<i32>,
+) -> Result<RolloverMonthPreview, ExcelWriteError> {
+    let book = umya_spreadsheet::reader::xlsx::read(source_path)
+        .map_err(|e| ExcelWriteError::ReadFailed(e.to_string()))?;
+    let src_name = find_source_month_sheet(&book, source_sheet_name)?;
+    let src_ws = book.sheet_by_name(&src_name).unwrap();
+    let (source_year, source_month) = infer_sheet_year_month(src_ws, &src_name);
+
+    let (default_target_m, default_target_y) = if source_month == 12 {
+        (1, source_year + 1)
+    } else {
+        (source_month + 1, source_year)
+    };
+    let target_month = target_month_override.unwrap_or(default_target_m);
+    let target_year = target_year_override.unwrap_or(default_target_y);
+
+    let target_sheet_name = format!("THÁNG {target_month}");
+    let target_note_sheet_name = format!("NOTE LỆCH THÁNG {target_month}");
+    let target_kitchen_sheet_name = format!("HỦY BÁNH BẾP T{target_month}");
+
+    let mut existing_sheets = Vec::new();
+    for sn in sheet_names_of(&book) {
+        let folded = fold_upper_ascii(&sn);
+        if folded == fold_upper_ascii(&target_sheet_name)
+            || (folded.contains("NOTE") && folded.contains("LECH") && extract_trailing_month_num(&folded) == Some(target_month))
+            || (folded.contains("HUY") && folded.contains("BEP") && extract_trailing_month_num(&folded) == Some(target_month))
+        {
+            existing_sheets.push(sn);
+        }
+    }
+
+    let (_, closing_source_date) = find_latest_day_closing_col(src_ws, source_year);
+    let sku_count = (5..=src_ws.highest_row())
+        .filter(|&r| {
+            let code = normalize_code(&src_ws.value((1, r)));
+            !code.is_empty() && code != "-"
+        })
+        .count();
+
+    Ok(RolloverMonthPreview {
+        source_sheet_name: src_name,
+        source_month,
+        source_year,
+        target_month,
+        target_year,
+        target_sheet_name,
+        target_note_sheet_name,
+        target_kitchen_sheet_name,
+        closing_source_date,
+        sku_count,
+        already_exists: !existing_sheets.is_empty(),
+        existing_sheets,
+    })
+}
+
+/// Phase 4: Safely initialize `THÁNG {m+1}`, `NOTE LỆCH THÁNG {m+1}`, and `HỦY BÁNH BẾP T{m+1}`
+/// carrying forward closing stocks atomically without altering any previous month's sheets.
+#[allow(clippy::too_many_arguments)]
+pub fn rollover_month_wb(
+    source_path: &Path,
+    output_path: &Path,
+    source_sheet_name: Option<&str>,
+    target_month: u32,
+    target_year: i32,
+    allow_overwrite_source: bool,
+    sqlite_closing_override: Option<(&std::collections::HashMap<String, f64>, Option<&str>)>,
+) -> Result<RolloverMonthResult, ExcelWriteError> {
+    if !(1..=12).contains(&target_month) {
+        return Err(ExcelWriteError::RolloverFailed(format!(
+            "Tháng đích không hợp lệ: {target_month}"
+        )));
+    }
+    if !allow_overwrite_source && same_path_ci(source_path, output_path) {
+        return Err(ExcelWriteError::RefuseOverwriteSource(
+            source_path.display().to_string(),
+        ));
+    }
+    if let Err(err) = File::open(source_path) {
+        return Err(map_write_io_error(source_path, &err));
+    }
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| map_write_io_error(output_path, &e))?;
+    }
+    if output_path.exists() {
+        if let Err(err) = std::fs::OpenOptions::new().write(true).open(output_path) {
+            return Err(map_write_io_error(output_path, &err));
+        }
+    }
+
+    let mut book = umya_spreadsheet::reader::xlsx::read(source_path)
+        .map_err(|e| ExcelWriteError::ReadFailed(e.to_string()))?;
+    let src_name = find_source_month_sheet(&book, source_sheet_name)?;
+    let (source_year, source_month) = {
+        let src_ws = book.sheet_by_name(&src_name).unwrap();
+        infer_sheet_year_month(src_ws, &src_name)
+    };
+
+    let target_sheet_name = format!("THÁNG {target_month}");
+    let target_note_sheet_name = format!("NOTE LỆCH THÁNG {target_month}");
+    let target_kitchen_sheet_name = format!("HỦY BÁNH BẾP T{target_month}");
+
+    let mut existing = Vec::new();
+    for sn in sheet_names_of(&book) {
+        let folded = fold_upper_ascii(&sn);
+        if folded == fold_upper_ascii(&target_sheet_name)
+            || (folded.contains("NOTE") && folded.contains("LECH") && extract_trailing_month_num(&folded) == Some(target_month))
+            || (folded.contains("HUY") && folded.contains("BEP") && extract_trailing_month_num(&folded) == Some(target_month))
+        {
+            existing.push(sn);
+        }
+    }
+    if !existing.is_empty() {
+        return Err(ExcelWriteError::RolloverFailed(format!(
+            "Tháng {target_month}/{target_year} đã tồn tại trong file ({}). Không ghi đè để tránh mất dữ liệu.",
+            existing.join(", ")
+        )));
+    }
+
+    let first_of_target = NaiveDate::from_ymd_opt(target_year, target_month, 1).ok_or_else(|| {
+        ExcelWriteError::InvalidDate(format!("{target_year}-{target_month:02}-01"))
+    })?;
+    let prev_last_day = first_of_target - Duration::days(1);
+
+    // 1. Read SKU rows & closing stocks from source THÁNG sheet (or SQLite override)
+    let (closing_source_date, sku_closing_rows) = {
+        let src_ws = book.sheet_by_name(&src_name).unwrap();
+        let (closing_col_opt, src_date) = find_latest_day_closing_col(src_ws, source_year);
+        let mut rows_out: Vec<(u32, String, String, String, f64)> = Vec::new();
+        for r in 5..=src_ws.highest_row() {
+            let code = normalize_code(&src_ws.value((1, r)));
+            if code.is_empty() || code == "-" {
+                continue;
+            }
+            let name = src_ws.value((2, r));
+            let unit = src_ws.value((3, r));
+            let close_val = if let Some((map, _)) = sqlite_closing_override {
+                *map.get(&code).unwrap_or(&0.0)
+            } else if let Some(cc) = closing_col_opt {
+                parse_cell_num(src_ws, (cc, r))
+            } else {
+                0.0
+            };
+            rows_out.push((r, code, name, unit, round6_w(close_val)));
+        }
+        let final_date = if let Some((_, d)) = sqlite_closing_override {
+            d.map(|s| s.to_string()).or(src_date)
+        } else {
+            src_date
+        };
+        (final_date, rows_out)
+    };
+    let sku_count = sku_closing_rows.len();
+
+    // 2. Clone THÁNG sheet -> THÁNG {target_month}
+    let mut new_month_ws = book.sheet_by_name(&src_name).unwrap().clone();
+    new_month_ws.set_name(&target_sheet_name);
+    {
+        let max_col = new_month_ws.highest_column();
+        let max_row = new_month_ws.highest_row();
+
+        // Update D1 / D3 headers
+        new_month_ws
+            .cell_mut((4, 1))
+            .set_value(format!("THÁNG {target_month}/{target_year}"));
+        new_month_ws
+            .cell_mut((4, 3))
+            .set_value(format!("TỒN {:02}/{:02}", prev_last_day.day(), prev_last_day.month()));
+
+        // Drop all merges starting at col >= 10 (old day blocks)
+        let keep_merges: Vec<String> = new_month_ws
+            .merge_cells()
+            .iter()
+            .filter_map(|m| {
+                let rng = m.range();
+                let keep = match parse_merge_bounds(&rng) {
+                    Some((c1, _, _, _)) => c1 < 10,
+                    None => true,
+                };
+                keep.then_some(rng)
+            })
+            .collect();
+        new_month_ws.merge_cells_mut().clear();
+        for rng in keep_merges {
+            new_month_ws.add_merge_cells(rng);
+        }
+
+        // Clear all old daily columns J..max_col
+        for c in 10..=max_col {
+            for r in 1..=max_row {
+                if cell_has_content(&new_month_ws, c, r) {
+                    new_month_ws.cell_mut((c, r)).set_value("");
+                }
+                clear_fill(&mut new_month_ws, (c, r));
+            }
+        }
+
+        // Clear E..I monthly summary & stale fills on D..I
+        for (r, _code, _name, _unit, close_val) in &sku_closing_rows {
+            new_month_ws.cell_mut((4, *r)).set_value_number(*close_val);
+            clear_fill(&mut new_month_ws, (4, *r));
+            for col in 5..=9u32 {
+                new_month_ws.cell_mut((col, *r)).set_value("");
+                clear_fill(&mut new_month_ws, (col, *r));
+            }
+        }
+
+        // Set up Day 1 opening block headers in J:O and carry forward closing stock into J{r}
+        write_day_block_headers(&mut new_month_ws, 10, first_of_target, prev_last_day, true);
+        for (r, _code, _name, _unit, close_val) in &sku_closing_rows {
+            new_month_ws.cell_mut((10, *r)).set_value_number(*close_val);
+            clear_fill(&mut new_month_ws, (10, *r));
+        }
+    }
+    // Clear tabSelected on all cloned sheets to avoid grouped-sheet selection in Excel
+    for sv in new_month_ws.sheet_views_mut().sheet_view_list_mut() {
+        sv.set_tab_selected(false);
+    }
+    book.add_sheet(new_month_ws)
+        .map_err(|e| ExcelWriteError::RolloverFailed(format!("{e:?}")))?;
+
+    // 3. Clone NOTE LỆCH sheet -> NOTE LỆCH THÁNG {target_month} (or build clean dual-table template)
+    let src_note_name = find_note_lech_sheet_name(&book, source_month);
+    if let Some(sn) = src_note_name {
+        let mut new_note_ws = book.sheet_by_name(&sn).unwrap().clone();
+        new_note_ws.set_name(&target_note_sheet_name);
+        let max_row = new_note_ws.highest_row();
+        let max_col = new_note_ws.highest_column().max(16);
+
+        // Keep only header merges (A:E rows 1..7, H:P rows 1..3)
+        let keep_merges: Vec<String> = new_note_ws
+            .merge_cells()
+            .iter()
+            .filter_map(|m| {
+                let rng = m.range();
+                let keep = match parse_merge_bounds(&rng) {
+                    Some((c1, r1, c2, _r2)) => {
+                        if c2 <= 5 {
+                            r1 <= 7
+                        } else if c1 >= 8 && c2 <= 16 {
+                            r1 <= 3
+                        } else {
+                            true
+                        }
+                    }
+                    None => true,
+                };
+                keep.then_some(rng)
+            })
+            .collect();
+        new_note_ws.merge_cells_mut().clear();
+        for rng in keep_merges {
+            new_note_ws.add_merge_cells(rng);
+        }
+
+        // Clear left table data rows (A:E, row >= 8)
+        for r in 8..=max_row {
+            for col in 1..=5u32 {
+                new_note_ws.cell_mut((col, r)).set_value("");
+                clear_fill(&mut new_note_ws, (col, r));
+            }
+        }
+        // Clear right table data rows (H:P, row >= 4)
+        for r in 4..=max_row {
+            for col in 8..=max_col.min(16) {
+                new_note_ws.cell_mut((col, r)).set_value("");
+                clear_fill(&mut new_note_ws, (col, r));
+            }
+        }
+        for sv in new_note_ws.sheet_views_mut().sheet_view_list_mut() {
+            sv.set_tab_selected(false);
+        }
+        book.add_sheet(new_note_ws)
+            .map_err(|e| ExcelWriteError::RolloverFailed(format!("{e:?}")))?;
+    } else {
+        let ws = book
+            .new_sheet(&target_note_sheet_name)
+            .map_err(|e| ExcelWriteError::RolloverFailed(format!("{e:?}")))?;
+        ws.cell_mut((1, 1)).set_value("BẢNG LỆCH SỐ DAILY");
+        ws.add_merge_cells("A1:E2");
+        for (col, title, width) in [
+            (1, "NGÀY", 14.0),
+            (2, "TÊN", 36.0),
+            (3, "SỐ LƯỢNG", 13.0),
+            (4, "NOTE", 42.0),
+            (5, "TRẠNG THÁI", 16.0),
+        ] {
+            ws.cell_mut((col, 3)).set_value(title);
+            ws.style_mut((col, 3)).font_mut().set_bold(true);
+            set_solid_fill(ws, (col, 3), ARGB_SURPLUS_YELLOW);
+            ws.column_dimension_mut(&string_from_column_index(col))
+                .set_width(width);
+        }
+        ensure_system_tasks_headers(ws);
+    }
+
+    // 4. Clone HỦY BÁNH BẾP sheet -> HỦY BÁNH BẾP T{target_month} (or build empty matrix)
+    let src_kitchen_name = find_kitchen_loss_sheet_name(&book, source_month);
+    if let Some(sk) = src_kitchen_name {
+        let mut new_kitchen_ws = book.sheet_by_name(&sk).unwrap().clone();
+        new_kitchen_ws.set_name(&target_kitchen_sheet_name);
+        new_kitchen_ws
+            .cell_mut((1, 1))
+            .set_value(format!("SỐ LƯỢNG HỦY BẾP THÁNG {target_month}"));
+        for r in 2..=new_kitchen_ws.highest_row() {
+            let code = normalize_code(&new_kitchen_ws.value((1, r)));
+            if code.is_empty() || code == "-" {
+                continue;
+            }
+            for c in 3..=33u32 {
+                new_kitchen_ws.cell_mut((c, r)).set_value("");
+            }
+            new_kitchen_ws
+                .cell_mut((34, r))
+                .set_formula(format!("SUM(C{r}:AG{r})"))
+                .set_formula_result_number(0.0);
+        }
+        for sv in new_kitchen_ws.sheet_views_mut().sheet_view_list_mut() {
+            sv.set_tab_selected(false);
+        }
+        book.add_sheet(new_kitchen_ws)
+            .map_err(|e| ExcelWriteError::RolloverFailed(format!("{e:?}")))?;
+    } else {
+        let ws = book
+            .new_sheet(&target_kitchen_sheet_name)
+            .map_err(|e| ExcelWriteError::RolloverFailed(format!("{e:?}")))?;
+        ws.cell_mut((1, 1))
+            .set_value(format!("SỐ LƯỢNG HỦY BẾP THÁNG {target_month}"));
+        ws.add_merge_cells("A1:B1");
+        ws.style_mut((1, 1)).font_mut().set_bold(true);
+        for d in 1..=31u32 {
+            ws.cell_mut((2 + d, 1)).set_value_number(d as f64);
+        }
+        ws.cell_mut((34, 1)).set_value("TỔNG CỘNG");
+        ws.style_mut((34, 1)).font_mut().set_bold(true);
+    }
+
+    // Atomic save via staging file + preserve externalLinks
+    let stage_path = output_path.with_extension("fstore_stage.xlsx");
+    if let Err(e) = umya_spreadsheet::writer::xlsx::write(&book, &stage_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(map_umya_write_error(output_path, e));
+    }
+    if let Err(e) = preserve_external_links(source_path, &stage_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&stage_path, output_path) {
+        let _ = std::fs::remove_file(&stage_path);
+        return Err(map_write_io_error(output_path, &e));
+    }
+
+    Ok(RolloverMonthResult {
+        output_path: output_path.to_string_lossy().to_string(),
+        target_sheet_name,
+        target_note_sheet_name,
+        target_kitchen_sheet_name,
+        sku_count,
+        closing_source_date,
     })
 }
 
@@ -1220,6 +2221,11 @@ pub fn export_mode_b_clean(req: &ModeBExportRequest) -> Result<ExportResult, Exc
         written_col_range: "D:I".to_string(),
         note_rows_written,
         new_master_rows_added: 0,
+        kitchen_loss_sheet_name: None,
+        kitchen_loss_rows_written: 0,
+        kitchen_loss_new_rows_added: 0,
+        system_tasks_written: 0,
+        monthly_summary_rows_updated: 0,
         warnings: Vec::new(),
     })
 }
@@ -1359,6 +2365,7 @@ mod tests {
             paired_item_id: Some("VN100026".to_string()),
             note: "Ca tối bấm nhầm".to_string(),
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         }];
         let r29 = vec![make_test_row("VN100026", "CHOUX CREAM BREAD", -1.0)];
         let logs29 = vec![DiscrepancyLogInput {
@@ -1369,6 +2376,7 @@ mod tests {
             paired_item_id: None,
             note: "Chờ kiểm lại".to_string(),
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         }];
 
         write_note_lech_flat(&mut book, "NOTE LỆCH", d28, &r28, &logs28);

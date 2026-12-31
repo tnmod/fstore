@@ -522,7 +522,7 @@ fn find_two_tier_col(
     None
 }
 
-fn pick_month_number(sheet_name: &str) -> Option<u32> {
+pub fn pick_month_number(sheet_name: &str) -> Option<u32> {
     let up = sheet_name.trim().to_uppercase();
     if up.starts_with("THÁNG") || up.starts_with("THANG") {
         let digits: String = up.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -942,12 +942,31 @@ pub fn scan_day_blocks(range: &Range<Data>) -> Vec<DayBlockInfo> {
             break;
         }
 
+        // Detect un-reconciled Day 1 rollover opening block at J:O:
+        // K..N completely empty across data rows 5.. while J has opening stock.
+        let is_unreconciled_opening = if c == 9 {
+            let has_j = (4..range.height()).any(|ri| !cell_to_string(range.get((ri, 9))).is_empty());
+            let has_kn = (4..range.height()).any(|ri| {
+                (10..=13).any(|ci| !cell_to_string(range.get((ri, ci))).is_empty())
+            });
+            has_j && !has_kn
+        } else {
+            false
+        };
+
         // Priority 1: Row 2, 2nd column of block (K2, Q2, ..., FW2)
+        // If un-reconciled Day 1 rollover block, report opening-stock source date (J2 = prev month's last day).
         let row2_date = parse_date_cell(range.get((1, c + 1)), Some(fallback_year));
-        // Priority 2: Row 1, 1st column of block fallback
-        let parsed_date = row2_date.or_else(|| parse_date_cell(range.get((0, c)), Some(fallback_year)));
-        let prev_date = parse_date_cell(range.get((1, c)), parsed_date.map(|d| d.year()))
-            .map(|d| d.format("%Y-%m-%d").to_string());
+        let prev_date_parsed = parse_date_cell(
+            range.get((1, c)),
+            row2_date.map(|d| d.year()).or(Some(fallback_year)),
+        );
+        let parsed_date = if is_unreconciled_opening {
+            prev_date_parsed.or(row2_date)
+        } else {
+            row2_date.or_else(|| parse_date_cell(range.get((0, c)), Some(fallback_year)))
+        };
+        let prev_date = prev_date_parsed.map(|d| d.format("%Y-%m-%d").to_string());
 
         let date_str = parsed_date.map(|d| d.format("%Y-%m-%d").to_string());
         if let Some(ref ds) = date_str {
@@ -1009,12 +1028,31 @@ pub fn preview_master_workbook(
         .unwrap_or("file.xlsx")
         .to_string();
     let sheets = wb.sheet_names().to_vec();
-    let mut month_pairs: Vec<(u32, String)> = sheets
+    let mut month_pairs: Vec<(i32, u32, usize, String)> = sheets
         .iter()
-        .filter_map(|s| pick_month_number(s).map(|m| (m, s.clone())))
+        .enumerate()
+        .filter_map(|(idx, s)| {
+            let m = pick_month_number(s)?;
+            let mut year = 0i32;
+            if let Ok(r) = wb.worksheet_range(s) {
+                let d1 = cell_to_string(r.get((0, 3)));
+                if let Some(y) = d1
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|tok| (tok.len() == 4).then(|| tok.parse::<i32>().ok()).flatten())
+                    .find(|&y| (2000..=2100).contains(&y))
+                {
+                    year = y;
+                } else if let Some(d) = parse_date_cell(r.get((1, 10)), None) {
+                    year = d.year();
+                } else if let Some(d) = parse_date_cell(r.get((1, 9)), None) {
+                    year = d.year();
+                }
+            }
+            Some((year, m, idx, s.clone()))
+        })
         .collect();
-    month_pairs.sort_by_key(|(m, _)| *m);
-    let month_sheets: Vec<String> = month_pairs.iter().map(|(_, s)| s.clone()).collect();
+    month_pairs.sort_by_key(|(y, m, idx, _)| (*y, *m, *idx));
+    let month_sheets: Vec<String> = month_pairs.iter().map(|(_, _, _, s)| s.clone()).collect();
 
     let selected_sheet = match sheet_name {
         Some(s) if sheets.iter().any(|x| x == s) => s.to_string(),
@@ -1092,8 +1130,22 @@ pub fn read_master_sheet(
             sheet: sheet_name.to_string(),
         })?;
 
-    // 5th column of the 6-column block (0-indexed offset +4 from start_col-1)
-    let closing_col_0idx = (prev_block_start_col as usize).saturating_sub(1) + 4;
+    // 5th column of the 6-column block (0-indexed offset +4 from start_col-1).
+    // For an un-reconciled Day 1 rollover block at J:O (cols K..N all empty while J has data),
+    // read opening stock from column J (0-idx 9) instead of column N (0-idx 13).
+    let closing_col_0idx = if prev_block_start_col == 10 {
+        let has_j = (4..range.height()).any(|ri| !cell_to_string(range.get((ri, 9))).is_empty());
+        let has_kn = (4..range.height()).any(|ri| {
+            (10..=13).any(|ci| !cell_to_string(range.get((ri, ci))).is_empty())
+        });
+        if has_j && !has_kn {
+            9usize
+        } else {
+            13usize
+        }
+    } else {
+        (prev_block_start_col as usize).saturating_sub(1) + 4
+    };
     let mut rows = Vec::new();
     for r in 4..range.height() {
         let raw_code = cell_to_string(range.get((r, 0)));

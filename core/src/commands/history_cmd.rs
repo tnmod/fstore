@@ -59,6 +59,7 @@ pub fn reexport_session(
             paired_item_id: l.paired_item_id,
             note: l.note,
             resolution_status: Some(l.resolution_status),
+            push_to_system_tasks: l.push_to_system_tasks,
         })
         .collect();
     let mut res = export_mode_b_clean(&ModeBExportRequest {

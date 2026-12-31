@@ -189,6 +189,7 @@ fn qa_full_9_case_matrix() {
                 String::new()
             },
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         })
         .collect();
     let exp1 = export_mode_a_append(&ModeAExportRequest {
@@ -202,6 +203,10 @@ fn qa_full_9_case_matrix() {
         allow_overwrite_source: false,
         rows: r23.rows.clone(),
         discrepancy_logs: logs_case1,
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(exp1.written_col_range, "ER:EW");
@@ -433,6 +438,7 @@ fn qa_full_9_case_matrix() {
                 write_note_lech: true,
                 allow_overwrite_source: false,
                 prev_date_label: Some("2026-12-27".to_string()),
+                include_kitchen_loss_in_monthly_export: false,
             },
         },
     )
@@ -574,7 +580,12 @@ fn qa_full_9_case_matrix() {
             paired_item_id: None,
             note: "ko rõ lí do".to_string(),
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         }],
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(exp5a.written_col_range, "GB:GG");
@@ -646,6 +657,10 @@ fn qa_full_9_case_matrix() {
         allow_overwrite_source: false,
         rows: rows_c6.clone(),
         discrepancy_logs: Vec::new(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     export_mode_a_append(&ModeAExportRequest {
@@ -659,6 +674,10 @@ fn qa_full_9_case_matrix() {
         allow_overwrite_source: false,
         rows: rows_c6,
         discrepancy_logs: Vec::new(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     {
@@ -707,6 +726,7 @@ fn qa_full_9_case_matrix() {
                 paired_item_id: None,
                 note: "QA log".to_string(),
                 resolution_status: Some("chưa xử lý".to_string()),
+                push_to_system_tasks: true,
             }],
             export_options: ExportOptions {
                 mode: ExportMode::ModeBClean,
@@ -717,6 +737,7 @@ fn qa_full_9_case_matrix() {
                 write_note_lech: false,
                 allow_overwrite_source: false,
                 prev_date_label: None,
+                include_kitchen_loss_in_monthly_export: false,
             },
         },
     )
@@ -752,6 +773,10 @@ fn qa_full_9_case_matrix() {
             allow_overwrite_source: false,
             rows: r28.rows.clone(),
             discrepancy_logs: Vec::new(),
+            aliases: Vec::new(),
+            prev_system_tasks: Vec::new(),
+            current_system_tasks: Vec::new(),
+            include_kitchen_loss_in_monthly_export: false,
         })
         .unwrap_err()
         .to_string();

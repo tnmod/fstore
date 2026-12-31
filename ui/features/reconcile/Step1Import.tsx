@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AlertCircle,
   AlertTriangle,
+  CalendarPlus,
   Check,
   ClipboardList,
   Database,
@@ -24,6 +25,16 @@ import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Collapse, PresenceList } from "@/components/ui/motion";
 import {
   Select,
@@ -34,13 +45,23 @@ import {
 } from "@/components/ui/select";
 import { VnDateInput } from "@/components/ui/vn-date-input";
 import { SAMPLE_DEMO_PATHS } from "@/lib/devPreviewMock";
-import { formatDateVn, getFileName, inputFileTypeLabel } from "@/lib/format";
+import {
+  extractErrorMessage,
+  formatDateVn,
+  getFileName,
+  inputFileTypeLabel,
+} from "@/lib/format";
 import { useSlidingIndicator } from "@/lib/motion";
-import { isTauriRuntime, pickExcelFiles } from "@/lib/tauri";
+import {
+  api,
+  isTauriRuntime,
+  pickExcelFiles,
+  pickSaveExcelPath,
+} from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
-import type { InputFileType } from "@/types/fstore";
+import type { InputFileType, RolloverMonthPreview } from "@/types/fstore";
 
 export function Step1Import() {
   const [isDragging, setIsDragging] = useState(false);
@@ -88,6 +109,104 @@ export function Step1Import() {
   const setError = useReconcileStore((s) => s.setError);
 
   const masterItemsCount = useConfigStore((s) => s.masterItems.length);
+  const setMasterWorkbook = useReconcileStore((s) => s.setMasterWorkbook);
+
+  // Phase 4: One-click next-month rollover state
+  const [rolloverOpen, setRolloverOpen] = useState(false);
+  const [rolloverPreview, setRolloverPreview] =
+    useState<RolloverMonthPreview | null>(null);
+  const [rolloverLoading, setRolloverLoading] = useState(false);
+  const [rolloverSaving, setRolloverSaving] = useState(false);
+  const [rolloverInPlace, setRolloverInPlace] = useState(false);
+  const [rolloverOutputPath, setRolloverOutputPath] = useState("");
+  const [rolloverError, setRolloverError] = useState<string | null>(null);
+
+  const recParts = reconcileDate.split("-").map(Number);
+  const recYear = recParts[0] || new Date().getFullYear();
+  const recMonth = recParts[1] || 1;
+  const hasMonthSheetForRecDate = Boolean(
+    masterPreview?.monthSheets.some((s) => {
+      const m = s.match(/\d+/);
+      return m ? Number(m[0]) === recMonth : false;
+    }),
+  );
+  const shouldSuggestRollover =
+    sourceMode === "excel" &&
+    Boolean(masterWorkbookPath && masterPreview) &&
+    !hasMonthSheetForRecDate;
+
+  const openRolloverModal = async (
+    targetMonth?: number,
+    targetYear?: number,
+  ) => {
+    if (!masterWorkbookPath) return;
+    setRolloverError(null);
+    setRolloverOpen(true);
+    setRolloverLoading(true);
+    setRolloverInPlace(false);
+    try {
+      const preview = await api.previewRolloverMonth(
+        masterWorkbookPath,
+        masterSheetName ?? null,
+        targetMonth ?? null,
+        targetYear ?? null,
+      );
+      setRolloverPreview(preview);
+      setRolloverOutputPath("");
+    } catch (err) {
+      setRolloverPreview(null);
+      setRolloverError(extractErrorMessage(err));
+    } finally {
+      setRolloverLoading(false);
+    }
+  };
+
+  const handlePickRolloverOutput = async () => {
+    if (!rolloverPreview) return;
+    const suggested = `PHIEU_CHENH_LECH_SP_BAN_T${rolloverPreview.targetMonth}_${rolloverPreview.targetYear}.xlsx`;
+    const chosen = await pickSaveExcelPath(suggested);
+    if (chosen) {
+      setRolloverOutputPath(chosen);
+      setRolloverInPlace(false);
+    }
+  };
+
+  const handleConfirmRollover = async () => {
+    if (!masterWorkbookPath || !rolloverPreview) return;
+    const outPath = rolloverInPlace
+      ? masterWorkbookPath
+      : rolloverOutputPath.trim();
+    if (!outPath) {
+      setRolloverError(
+        "Vui lòng chọn nơi lưu file mới hoặc tick lưu trực tiếp vào file hiện tại.",
+      );
+      return;
+    }
+    setRolloverSaving(true);
+    setRolloverError(null);
+    try {
+      const res = await api.rolloverMonthWorkbook({
+        sourceWorkbookPath: masterWorkbookPath,
+        outputPath: outPath,
+        sourceSheetName: rolloverPreview.sourceSheetName,
+        targetMonth: rolloverPreview.targetMonth,
+        targetYear: rolloverPreview.targetYear,
+        allowOverwriteSource: rolloverInPlace,
+        useSqliteClosing: false,
+      });
+      await setMasterWorkbook(res.outputPath, res.targetSheetName);
+      setRolloverOpen(false);
+      toast.success(
+        `Đã tạo bộ sheet ${res.targetSheetName}, ${res.targetNoteSheetName} và ${res.targetKitchenSheetName} (${res.skuCount} mã)`,
+      );
+    } catch (err) {
+      const msg = extractErrorMessage(err);
+      setRolloverError(msg);
+      toast.error(msg);
+    } finally {
+      setRolloverSaving(false);
+    }
+  };
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -687,6 +806,16 @@ export function Step1Import() {
 
             {sourceMode === "excel" ? (
               <>
+                {masterWorkbookPath && masterPreview ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void openRolloverModal()}
+                  >
+                    <CalendarPlus strokeWidth={1.75} aria-hidden="true" />
+                    Tạo tháng mới…
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
                   variant="outline"
@@ -1344,6 +1473,31 @@ export function Step1Import() {
         </div>
       </section>
 
+      <Collapse open={shouldSuggestRollover}>
+        <div className="pb-0.5">
+          <Alert variant="info">
+            <CalendarPlus strokeWidth={1.75} aria-hidden="true" />
+            <AlertTitle>
+              File tổng chưa có bộ sheet Tháng {recMonth}/{recYear}
+            </AlertTitle>
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <span>
+                Tạo tự động và chuyển tồn cuối{" "}
+                <strong>{masterPreview?.selectedSheet}</strong> sang tồn đầu
+                mùng 1?
+              </span>
+              <Button
+                size="sm"
+                className="shrink-0"
+                onClick={() => void openRolloverModal(recMonth, recYear)}
+              >
+                Khởi tạo Tháng {recMonth}
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </div>
+      </Collapse>
+
       <Collapse open={hasAnyDailyFile && missingEssentialReports.length > 0 && !hasTypeMismatch}>
         <div className="pb-0.5">
           <Alert variant="warning">
@@ -1409,6 +1563,144 @@ export function Step1Import() {
           Bắt đầu đối chiếu
         </Button>
       </div>
+
+      {/* Phase 4: Next-Month Rollover Confirmation Modal */}
+      <Dialog
+        open={rolloverOpen}
+        onOpenChange={(o) => !o && !rolloverSaving && setRolloverOpen(false)}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CalendarPlus strokeWidth={1.75} aria-hidden="true" className="size-4" />
+              Khởi tạo bộ sheet tháng mới
+            </DialogTitle>
+            <DialogDescription>
+              Giữ nguyên toàn bộ các tháng cũ, Sheet2 và liên kết ngoài. Tạo bộ 3
+              sheet mới và chuyển tồn cuối kỳ sang tồn đầu mùng 1.
+            </DialogDescription>
+          </DialogHeader>
+
+          {rolloverLoading ? (
+            <div className="py-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Đang kiểm tra file tổng tháng…
+            </div>
+          ) : rolloverPreview ? (
+            <div className="space-y-3 text-xs">
+              {rolloverPreview.alreadyExists ? (
+                <Alert variant="warning">
+                  <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
+                  <AlertTitle>Tháng mới đã tồn tại</AlertTitle>
+                  <AlertDescription>
+                    File đã có: {rolloverPreview.existingSheets.join(", ")}.
+                    Không tạo đè để tránh mất dữ liệu cũ.
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              <dl className="rounded-md border border-border divide-y divide-border bg-sidebar/50">
+                <div className="px-3 py-2 flex justify-between gap-2">
+                  <dt className="text-muted-foreground">Chuyển từ → sang</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {rolloverPreview.sourceSheetName} ({rolloverPreview.sourceYear})
+                    → {rolloverPreview.targetSheetName} ({rolloverPreview.targetYear})
+                  </dd>
+                </div>
+                <div className="px-3 py-2 flex justify-between gap-2">
+                  <dt className="text-muted-foreground">3 sheet sẽ tạo</dt>
+                  <dd className="font-mono text-right text-foreground">
+                    {rolloverPreview.targetSheetName} ·{" "}
+                    {rolloverPreview.targetNoteSheetName} ·{" "}
+                    {rolloverPreview.targetKitchenSheetName}
+                  </dd>
+                </div>
+                <div className="px-3 py-2 flex justify-between gap-2">
+                  <dt className="text-muted-foreground">Số sản phẩm chuyển tiếp</dt>
+                  <dd className="font-mono font-semibold tabular-nums text-foreground">
+                    {rolloverPreview.skuCount} mã
+                  </dd>
+                </div>
+                <div className="px-3 py-2 flex justify-between gap-2">
+                  <dt className="text-muted-foreground">Tồn cuối lấy từ ngày</dt>
+                  <dd className="font-mono tabular-nums text-foreground">
+                    {rolloverPreview.closingSourceDate
+                      ? formatDateVn(rolloverPreview.closingSourceDate)
+                      : "Không tìm thấy block ngày (mặc định 0)"}
+                  </dd>
+                </div>
+              </dl>
+
+              <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer">
+                <Checkbox
+                  checked={rolloverInPlace}
+                  onCheckedChange={(v) => setRolloverInPlace(Boolean(v))}
+                  className="mt-0.5"
+                />
+                <span>
+                  Lưu trực tiếp vào file hiện tại (khuyên dùng xuất bản sao mới
+                  để an toàn)
+                </span>
+              </label>
+
+              {!rolloverInPlace ? (
+                <div className="flex gap-2">
+                  <Input
+                    value={rolloverOutputPath}
+                    onChange={(e) => setRolloverOutputPath(e.target.value)}
+                    placeholder="Bấm “Chọn nơi lưu…” để tạo file mới…"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono text-xs bg-background"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => void handlePickRolloverOutput()}
+                  >
+                    <FolderOpen strokeWidth={1.75} aria-hidden="true" />
+                    Chọn nơi lưu…
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {rolloverError ? (
+            <Alert variant="destructive">
+              <AlertCircle strokeWidth={1.75} aria-hidden="true" />
+              <AlertDescription>{rolloverError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={rolloverSaving}
+              onClick={() => setRolloverOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              disabled={
+                rolloverLoading ||
+                rolloverSaving ||
+                !rolloverPreview ||
+                rolloverPreview.alreadyExists
+              }
+              onClick={() => void handleConfirmRollover()}
+            >
+              {rolloverSaving ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <CalendarPlus strokeWidth={1.75} aria-hidden="true" />
+              )}
+              Xác nhận tạo tháng {rolloverPreview?.targetMonth ?? ""}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

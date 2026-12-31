@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -31,6 +32,9 @@ export function DiscrepancyTab() {
   const result = useReconcileStore((s) => s.result);
   const discrepancyNotes = useReconcileStore((s) => s.discrepancyNotes);
   const confirmMiskeyPair = useReconcileStore((s) => s.confirmMiskeyPair);
+  const setMiskeyPairPushToSystemTasks = useReconcileStore(
+    (s) => s.setMiskeyPairPushToSystemTasks,
+  );
   const upsertDiscrepancyNote = useReconcileStore(
     (s) => s.upsertDiscrepancyNote,
   );
@@ -212,6 +216,32 @@ export function DiscrepancyTab() {
                       )}
                     </Button>
                   </div>
+                  {isPaired ? (
+                    <label className="flex items-center gap-2 pt-2 border-t border-border/60 text-[11px] text-muted-foreground cursor-pointer select-none">
+                      <Checkbox
+                        checked={
+                          (discrepancyNotes[p.posItemId]?.pushToSystemTasks ??
+                            true) &&
+                          (discrepancyNotes[p.negItemId]?.pushToSystemTasks ??
+                            true)
+                        }
+                        onCheckedChange={(v) =>
+                          setMiskeyPairPushToSystemTasks(
+                            p.posItemId,
+                            p.negItemId,
+                            Boolean(v),
+                          )
+                        }
+                      />
+                      <span>
+                        Ghi vào{" "}
+                        <strong className="text-foreground">
+                          Nhiệm vụ hệ thống
+                        </strong>{" "}
+                        (bấm bù POS)
+                      </span>
+                    </label>
+                  ) : null}
                 </div>
               );
             })}

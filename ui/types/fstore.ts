@@ -236,6 +236,7 @@ export interface DiscrepancyLogInput {
   pairedItemId?: string | null;
   note: string;
   resolutionStatus?: string | null;
+  pushToSystemTasks?: boolean;
 }
 
 export interface DiscrepancyLogRecord {
@@ -249,6 +250,7 @@ export interface DiscrepancyLogRecord {
   pairedItemId?: string | null;
   note: string;
   resolutionStatus: string;
+  pushToSystemTasks?: boolean;
   createdAt: string;
 }
 
@@ -284,6 +286,7 @@ export interface ExportOptions {
   writeNoteLech: boolean;
   allowOverwriteSource: boolean;
   prevDateLabel?: string | null;
+  includeKitchenLossInMonthlyExport?: boolean;
 }
 
 export interface FinalizeExportRequest {
@@ -304,7 +307,46 @@ export interface ExportResult {
   writtenColRange: string;
   noteRowsWritten: number;
   newMasterRowsAdded: number;
+  kitchenLossSheetName?: string | null;
+  kitchenLossRowsWritten?: number;
+  kitchenLossNewRowsAdded?: number;
+  systemTasksWritten?: number;
+  monthlySummaryRowsUpdated?: number;
   warnings: string[];
+}
+
+export interface RolloverMonthPreview {
+  sourceSheetName: string;
+  sourceMonth: number;
+  sourceYear: number;
+  targetMonth: number;
+  targetYear: number;
+  targetSheetName: string;
+  targetNoteSheetName: string;
+  targetKitchenSheetName: string;
+  closingSourceDate?: string | null;
+  skuCount: number;
+  alreadyExists: boolean;
+  existingSheets: string[];
+}
+
+export interface RolloverMonthRequest {
+  sourceWorkbookPath: string;
+  outputPath: string;
+  sourceSheetName?: string | null;
+  targetMonth: number;
+  targetYear: number;
+  allowOverwriteSource: boolean;
+  useSqliteClosing?: boolean;
+}
+
+export interface RolloverMonthResult {
+  outputPath: string;
+  targetSheetName: string;
+  targetNoteSheetName: string;
+  targetKitchenSheetName: string;
+  skuCount: number;
+  closingSourceDate?: string | null;
 }
 
 export interface SessionSummary {

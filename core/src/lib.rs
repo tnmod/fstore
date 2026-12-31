@@ -36,6 +36,8 @@ pub fn run() {
             reconcile_cmd::save_draft,
             reconcile_cmd::load_latest_draft,
             reconcile_cmd::finalize_and_export,
+            reconcile_cmd::preview_rollover_month,
+            reconcile_cmd::rollover_month_workbook,
             config_cmd::list_master_items,
             config_cmd::upsert_master_item,
             config_cmd::delete_master_item,

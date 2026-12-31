@@ -321,6 +321,7 @@ interface ReconcileState {
   existingDatePolicy: "overwrite" | "appendNew";
   writeNoteLech: boolean;
   allowOverwriteSource: boolean;
+  includeKitchenLossInMonthlyExport: boolean;
 
   isLoading: boolean;
   isSavingDraft: boolean;
@@ -369,6 +370,11 @@ interface ReconcileState {
   undoOverride: (itemId: string, field?: EditableField) => void;
   upsertDiscrepancyNote: (itemId: string, patch: Partial<DiscrepancyLogInput>) => void;
   confirmMiskeyPair: (posItemId: string, negItemId: string, reasonHint?: string) => boolean;
+  setMiskeyPairPushToSystemTasks: (
+    posItemId: string,
+    negItemId: string,
+    push: boolean,
+  ) => void;
 
   // Step 3 Finalize
   setLastExportResult: (res: ExportResult | null) => void;
@@ -378,6 +384,7 @@ interface ReconcileState {
     existingDatePolicy?: "overwrite" | "appendNew";
     writeNoteLech?: boolean;
     allowOverwriteSource?: boolean;
+    includeKitchenLossInMonthlyExport?: boolean;
   }) => void;
 }
 
@@ -415,6 +422,9 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   existingDatePolicy: "overwrite",
   writeNoteLech: true,
   allowOverwriteSource: false,
+  includeKitchenLossInMonthlyExport:
+    typeof window !== "undefined" &&
+    window.localStorage.getItem("fstore.includeKitchenLossInMonthlyExport") === "1",
 
   isLoading: false,
   isSavingDraft: false,
@@ -946,6 +956,8 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       note: patch.note ?? existing?.note ?? "",
       resolutionStatus:
         patch.resolutionStatus ?? existing?.resolutionStatus ?? "chưa xử lý",
+      pushToSystemTasks:
+        patch.pushToSystemTasks ?? existing?.pushToSystemTasks ?? true,
     };
     set({
       discrepancyNotes: {
@@ -1013,6 +1025,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
           pairedItemId: negItemId,
           note: mergeNote(existingPos),
           resolutionStatus: existingPos?.resolutionStatus ?? "chưa xử lý",
+          pushToSystemTasks: true,
         },
         [negItemId]: {
           itemId: negItemId,
@@ -1022,11 +1035,31 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
           pairedItemId: posItemId,
           note: mergeNote(existingNeg),
           resolutionStatus: existingNeg?.resolutionStatus ?? "chưa xử lý",
+          pushToSystemTasks: true,
         },
       },
     });
     get().scheduleDraftSave();
     return true;
+  },
+
+  setMiskeyPairPushToSystemTasks: (posItemId, negItemId, push) => {
+    const s = get();
+    const posNote = s.discrepancyNotes[posItemId];
+    const negNote = s.discrepancyNotes[negItemId];
+    if (!posNote && !negNote) return;
+    set({
+      discrepancyNotes: {
+        ...s.discrepancyNotes,
+        ...(posNote
+          ? { [posItemId]: { ...posNote, pushToSystemTasks: push } }
+          : {}),
+        ...(negNote
+          ? { [negItemId]: { ...negNote, pushToSystemTasks: push } }
+          : {}),
+      },
+    });
+    get().scheduleDraftSave();
   },
 
   setLastExportResult: (lastExportResult) => {
@@ -1036,5 +1069,16 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
     set({ lastExportResult });
   },
 
-  setExportConfig: (patch) => set((s) => ({ ...s, ...patch })),
+  setExportConfig: (patch) => {
+    if (
+      patch.includeKitchenLossInMonthlyExport !== undefined &&
+      typeof window !== "undefined"
+    ) {
+      window.localStorage.setItem(
+        "fstore.includeKitchenLossInMonthlyExport",
+        patch.includeKitchenLossInMonthlyExport ? "1" : "0",
+      );
+    }
+    set((s) => ({ ...s, ...patch }));
+  },
 }));

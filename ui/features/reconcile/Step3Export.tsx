@@ -3,8 +3,10 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   FileSpreadsheet,
   FolderOpen,
+  Info,
   Loader2,
   Save,
 } from "lucide-react";
@@ -22,6 +24,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { extractErrorMessage, formatDateVn, getFileName } from "@/lib/format";
 import { useSlidingIndicator } from "@/lib/motion";
 import { api, pickExcelFiles, pickSaveExcelPath } from "@/lib/tauri";
@@ -58,6 +65,9 @@ export function Step3Export() {
   const existingDatePolicy = useReconcileStore((s) => s.existingDatePolicy);
   const writeNoteLech = useReconcileStore((s) => s.writeNoteLech);
   const allowOverwriteSource = useReconcileStore((s) => s.allowOverwriteSource);
+  const includeKitchenLossInMonthlyExport = useReconcileStore(
+    (s) => s.includeKitchenLossInMonthlyExport,
+  );
   const setExportConfig = useReconcileStore((s) => s.setExportConfig);
   const cancelPendingDraftSave = useReconcileStore(
     (s) => s.cancelPendingDraftSave,
@@ -77,6 +87,7 @@ export function Step3Export() {
   const setAllowOverwriteSource = (v: boolean) =>
     setExportConfig({ allowOverwriteSource: v });
   const setOutputPath = (path: string) => setExportConfig({ exportOutputPath: path });
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const recMonth = Number(reconcileDate.split("-")[1]);
   const masterSheetMonth = extractSheetMonth(masterSheetName);
@@ -122,6 +133,7 @@ export function Step3Export() {
         pairedItemId: existing?.pairedItemId ?? null,
         note: existing?.note ?? "",
         resolutionStatus: existing?.resolutionStatus ?? "chưa xử lý",
+        pushToSystemTasks: existing?.pushToSystemTasks ?? true,
       };
     });
 
@@ -196,6 +208,7 @@ export function Step3Export() {
           writeNoteLech,
           allowOverwriteSource,
           prevDateLabel: summary.prevSourceDate ?? null,
+          includeKitchenLossInMonthlyExport,
         },
       });
       setLastExportResult(res);
@@ -312,6 +325,39 @@ export function Step3Export() {
                     {lastExportResult?.newMasterRowsAdded}
                   </span>
                 </div>
+                {lastExportResult?.kitchenLossSheetName ? (
+                  <div>
+                    <strong>Hủy bếp đã ghi:</strong>{" "}
+                    <span className="font-mono tabular-nums">
+                      {lastExportResult.kitchenLossRowsWritten ?? 0}
+                    </span>{" "}
+                    mã → {lastExportResult.kitchenLossSheetName}
+                    {(lastExportResult.kitchenLossNewRowsAdded ?? 0) > 0 ? (
+                      <span className="text-[var(--diff-surplus-fg)]">
+                        {" "}
+                        (+{lastExportResult.kitchenLossNewRowsAdded} mã mới)
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                {(lastExportResult?.systemTasksWritten ?? 0) > 0 ? (
+                  <div>
+                    <strong>Nhiệm vụ hệ thống (H:P):</strong>{" "}
+                    <span className="font-mono tabular-nums">
+                      {lastExportResult?.systemTasksWritten}
+                    </span>{" "}
+                    cặp
+                  </div>
+                ) : null}
+                {(lastExportResult?.monthlySummaryRowsUpdated ?? 0) > 0 ? (
+                  <div>
+                    <strong>Tổng hợp tháng (D:I):</strong>{" "}
+                    <span className="font-mono tabular-nums">
+                      {lastExportResult?.monthlySummaryRowsUpdated}
+                    </span>{" "}
+                    mã
+                  </div>
+                ) : null}
               </div>
               {lastExportResult && lastExportResult.warnings.length > 0 ? (
                 <div className="rounded-md bg-[var(--diff-surplus-bg)] border border-[var(--diff-surplus-border)] px-2.5 py-1.5 text-xs text-[var(--diff-surplus-fg)]">
@@ -554,6 +600,60 @@ export function Step3Export() {
                   sao mới để an toàn).
                 </span>
               </label>
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen((v) => !v)}
+                  aria-expanded={advancedOpen}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <ChevronDown
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className={cn(
+                      "size-3 transition-transform duration-150",
+                      advancedOpen && "rotate-180",
+                    )}
+                  />
+                  Tùy chọn nâng cao
+                </button>
+                <Collapse open={advancedOpen}>
+                  <div className="mt-2 rounded-md border border-border bg-muted/35 p-2.5">
+                    <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer">
+                      <Checkbox
+                        checked={includeKitchenLossInMonthlyExport}
+                        onCheckedChange={(v) =>
+                          setExportConfig({
+                            includeKitchenLossInMonthlyExport: Boolean(v),
+                          })
+                        }
+                        className="mt-0.5"
+                      />
+                      <span className="leading-relaxed flex items-start gap-1.5">
+                        <span>
+                          Cột Tổng xuất tháng (G) gộp cả Hủy bếp (theo mẫu cũ
+                          T11)
+                        </span>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Info
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 mt-0.5 text-muted-foreground"
+                            />
+                          </TooltipTrigger>
+                          <TooltipContent className="max-w-xs text-[11px]">
+                            Mặc định tắt để cột lệch tháng (I) chỉ phản ánh lệch
+                            thật tại cửa hàng. Bật nếu muốn cột G = Xuất hủy cửa
+                            hàng + Tổng Hủy bếp tháng như mẫu Tháng 11.
+                          </TooltipContent>
+                        </Tooltip>
+                      </span>
+                    </label>
+                  </div>
+                </Collapse>
+              </div>
             </div>
           </Collapse>
 

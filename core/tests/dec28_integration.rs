@@ -217,6 +217,10 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         allow_overwrite_source: false,
         rows: core_final.rows.clone(),
         discrepancy_logs: Vec::new(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(exp_res.written_col_range, "FV:GA");
@@ -244,6 +248,7 @@ fn test_dec28_full_reconciliation_parity_142_items() {
             paired_item_id: Some(rows_with_disc[1].item_id.clone()),
             note: "Bấm nhầm với món kế tiếp".to_string(),
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         },
         DiscrepancyLogInput {
             item_id: rows_with_disc[1].item_id.clone(),
@@ -253,6 +258,7 @@ fn test_dec28_full_reconciliation_parity_142_items() {
             paired_item_id: Some(rows_with_disc[0].item_id.clone()),
             note: "Bấm nhầm với món trên".to_string(),
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         },
     ];
     let out_note_1 =
@@ -270,6 +276,10 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         allow_overwrite_source: false,
         rows: rows_with_disc.clone(),
         discrepancy_logs: logs.clone(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(r1.note_rows_written, 2);
@@ -285,6 +295,10 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         allow_overwrite_source: false,
         rows: rows_with_disc,
         discrepancy_logs: logs,
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(r2.note_rows_written, 2);
@@ -327,6 +341,10 @@ fn test_dec28_full_reconciliation_parity_142_items() {
         allow_overwrite_source: false,
         rows: core_final.rows.clone(),
         discrepancy_logs: Vec::new(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(r3.note_rows_written, 0);
@@ -404,6 +422,10 @@ fn test_mode_a_allow_overwrite_source_preserves_external_links() {
         allow_overwrite_source: true,
         rows: core.rows,
         discrepancy_logs: Vec::new(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
 
@@ -531,6 +553,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
                 "Kiểm tra xuất hủy bổ sung".to_string()
             },
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         })
         .collect();
     let res_raw = finalize_and_export_service(
@@ -552,6 +575,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
                 write_note_lech: true,
                 allow_overwrite_source: false,
                 prev_date_label: Some("2026-12-27".to_string()),
+                include_kitchen_loss_in_monthly_export: false,
             },
         },
     )
@@ -667,6 +691,7 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
                 write_note_lech: true,
                 allow_overwrite_source: false,
                 prev_date_label: Some("2026-12-27".to_string()),
+                include_kitchen_loss_in_monthly_export: false,
             },
         },
     )
@@ -731,6 +756,10 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
         allow_overwrite_source: false,
         rows: fixed_result.rows.clone(),
         discrepancy_logs: Vec::new(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(res_clr.written_col_range, "FV:GA");
@@ -760,6 +789,10 @@ fn test_overwrite_and_append_merges_cached_formula_and_row4_font() {
         allow_overwrite_source: false,
         rows: fixed_result.rows.clone(),
         discrepancy_logs: Vec::new(),
+        aliases: Vec::new(),
+        prev_system_tasks: Vec::new(),
+        current_system_tasks: Vec::new(),
+        include_kitchen_loss_in_monthly_export: false,
     })
     .unwrap();
     assert_eq!(res_29.written_col_range, "GB:GG");

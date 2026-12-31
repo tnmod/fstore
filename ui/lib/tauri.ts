@@ -13,6 +13,9 @@ import type {
   MasterWorkbookPreview,
   ReconciliationRequest,
   ReconciliationResult,
+  RolloverMonthPreview,
+  RolloverMonthRequest,
+  RolloverMonthResult,
   SessionDetail,
   SessionSummary,
   SkuAlias,
@@ -96,6 +99,31 @@ export const api = {
     useDevMock()
       ? devPreviewMock.finalizeAndExport(req)
       : invoke<ExportResult>("finalize_and_export", { req }),
+
+  previewRolloverMonth: (
+    path: string,
+    sourceSheetName?: string | null,
+    targetMonth?: number | null,
+    targetYear?: number | null,
+  ) =>
+    useDevMock()
+      ? devPreviewMock.previewRolloverMonth(
+          path,
+          sourceSheetName,
+          targetMonth,
+          targetYear,
+        )
+      : invoke<RolloverMonthPreview>("preview_rollover_month", {
+          path,
+          sourceSheetName: sourceSheetName ?? null,
+          targetMonth: targetMonth ?? null,
+          targetYear: targetYear ?? null,
+        }),
+
+  rolloverMonthWorkbook: (req: RolloverMonthRequest) =>
+    useDevMock()
+      ? devPreviewMock.rolloverMonthWorkbook(req)
+      : invoke<RolloverMonthResult>("rollover_month_workbook", { req }),
 
   // Master List CRUD
   listMasterItems: (activeOnly = false) =>

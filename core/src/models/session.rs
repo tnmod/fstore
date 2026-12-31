@@ -6,6 +6,10 @@ use super::reconciliation::{
     NewMasterItemInput, OverrideInput, ReconciliationResult, ReconciliationRow, SourceMode,
 };
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscrepancyLogInput {
@@ -16,6 +20,8 @@ pub struct DiscrepancyLogInput {
     pub paired_item_id: Option<String>,
     pub note: String,
     pub resolution_status: Option<String>, // default "chưa xử lý" / "OPEN"
+    #[serde(default = "default_true")]
+    pub push_to_system_tasks: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,7 +37,19 @@ pub struct DiscrepancyLogRecord {
     pub paired_item_id: Option<String>,
     pub note: String,
     pub resolution_status: String,
+    #[serde(default = "default_true")]
+    pub push_to_system_tasks: bool,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemTaskEntry {
+    pub sell_sku: String,
+    pub sell_name: String,
+    pub press_sku: String,
+    pub press_name: String,
+    pub qty: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +101,8 @@ pub struct ExportOptions {
     pub write_note_lech: bool,
     pub allow_overwrite_source: bool,
     pub prev_date_label: Option<String>,
+    #[serde(default)]
+    pub include_kitchen_loss_in_monthly_export: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,7 +127,58 @@ pub struct ExportResult {
     pub written_col_range: String,
     pub note_rows_written: usize,
     pub new_master_rows_added: usize,
+    #[serde(default)]
+    pub kitchen_loss_sheet_name: Option<String>,
+    #[serde(default)]
+    pub kitchen_loss_rows_written: usize,
+    #[serde(default)]
+    pub kitchen_loss_new_rows_added: usize,
+    #[serde(default)]
+    pub system_tasks_written: usize,
+    #[serde(default)]
+    pub monthly_summary_rows_updated: usize,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RolloverMonthPreview {
+    pub source_sheet_name: String,
+    pub source_month: u32,
+    pub source_year: i32,
+    pub target_month: u32,
+    pub target_year: i32,
+    pub target_sheet_name: String,
+    pub target_note_sheet_name: String,
+    pub target_kitchen_sheet_name: String,
+    pub closing_source_date: Option<String>,
+    pub sku_count: usize,
+    pub already_exists: bool,
+    pub existing_sheets: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RolloverMonthRequest {
+    pub source_workbook_path: String,
+    pub output_path: String,
+    pub source_sheet_name: Option<String>,
+    pub target_month: u32,
+    pub target_year: i32,
+    pub allow_overwrite_source: bool,
+    #[serde(default)]
+    pub use_sqlite_closing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RolloverMonthResult {
+    pub output_path: String,
+    pub target_sheet_name: String,
+    pub target_note_sheet_name: String,
+    pub target_kitchen_sheet_name: String,
+    pub sku_count: usize,
+    pub closing_source_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

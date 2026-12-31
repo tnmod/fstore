@@ -9,13 +9,15 @@ use crate::engine::{
     normalize_code, run_reconcile_core, run_validations, MasterInputRow, ReconcileInputs,
 };
 use crate::excel::{
-    export_mode_a_append, export_mode_b_clean, preview_master_workbook, read_kiemke_file,
-    read_kitchen_loss_file, read_master_sheet, read_nhap_file, read_sales_file, read_xuat_file,
+    export_mode_a_append, export_mode_b_clean, extract_system_tasks_from_logs,
+    preview_master_workbook, preview_rollover_month_wb, read_kiemke_file, read_kitchen_loss_file,
+    read_master_sheet, read_nhap_file, read_sales_file, read_xuat_file, rollover_month_wb,
     ModeAExportRequest, ModeBExportRequest, XuatFileData,
 };
 use crate::models::{
     DraftPayload, ExportMode, ExportResult, FinalizeExportRequest, ReconciliationRequest,
-    ReconciliationResult, ReconciliationSummary, SourceMode,
+    ReconciliationResult, ReconciliationSummary, RolloverMonthPreview, RolloverMonthRequest,
+    RolloverMonthResult, SourceMode,
 };
 
 pub fn run_reconciliation_service(
@@ -315,7 +317,17 @@ pub fn finalize_and_export_service(
                 (None, None) => resolve_month_sheet(1),
             };
 
-            export_mode_a_append(&ModeAExportRequest {
+            let aliases = db.list_sku_aliases().map_err(|e| e.to_string())?;
+            let note_sheet_key = rec_month
+                .map(|m| format!("NOTE LỆCH THÁNG {m}"))
+                .unwrap_or_else(|| "NOTE LỆCH".to_string());
+            let prev_system_tasks = db
+                .list_system_task_exports_for_date(&req.reconcile_date, &note_sheet_key)
+                .map_err(|e| e.to_string())?;
+            let current_system_tasks =
+                extract_system_tasks_from_logs(&req.rows, &req.discrepancy_logs);
+
+            let res = export_mode_a_append(&ModeAExportRequest {
                 source_path: PathBuf::from(src),
                 output_path: PathBuf::from(&opts.output_path),
                 sheet_name: sheet,
@@ -326,8 +338,23 @@ pub fn finalize_and_export_service(
                 allow_overwrite_source: opts.allow_overwrite_source,
                 rows: req.rows.clone(),
                 discrepancy_logs: req.discrepancy_logs.clone(),
+                aliases,
+                prev_system_tasks,
+                current_system_tasks: current_system_tasks.clone(),
+                include_kitchen_loss_in_monthly_export: opts
+                    .include_kitchen_loss_in_monthly_export,
             })
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+
+            if opts.write_note_lech {
+                db.replace_system_task_exports_for_date(
+                    &req.reconcile_date,
+                    &note_sheet_key,
+                    &current_system_tasks,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            res
         }
         ExportMode::ModeBClean => export_mode_b_clean(&ModeBExportRequest {
             output_path: PathBuf::from(&opts.output_path),
@@ -392,6 +419,76 @@ pub fn finalize_and_export(
     finalize_and_export_service(&state.db, req)
 }
 
+pub fn preview_rollover_month_service(
+    path: String,
+    source_sheet_name: Option<String>,
+    target_month: Option<u32>,
+    target_year: Option<i32>,
+) -> Result<RolloverMonthPreview, String> {
+    preview_rollover_month_wb(
+        Path::new(&path),
+        source_sheet_name.as_deref(),
+        target_month,
+        target_year,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn preview_rollover_month(
+    path: String,
+    source_sheet_name: Option<String>,
+    target_month: Option<u32>,
+    target_year: Option<i32>,
+) -> Result<RolloverMonthPreview, String> {
+    preview_rollover_month_service(path, source_sheet_name, target_month, target_year)
+}
+
+pub fn rollover_month_workbook_service(
+    db: &Database,
+    req: RolloverMonthRequest,
+) -> Result<RolloverMonthResult, String> {
+    let sqlite_data = if req.use_sqlite_closing {
+        let target_first = format!("{:04}-{:02}-01", req.target_year, req.target_month);
+        let prev = db
+            .get_latest_finalized_before(&target_first)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| {
+                "Chưa có phiên chốt nào trong dữ liệu đã lưu để chuyển tồn cuối kỳ.".to_string()
+            })?;
+        let map: std::collections::HashMap<String, f64> = prev
+            .lines
+            .into_iter()
+            .map(|l| (normalize_code(&l.item_id), l.closing_final))
+            .collect();
+        Some((map, prev.summary.reconcile_date))
+    } else {
+        None
+    };
+    let sqlite_ref = sqlite_data
+        .as_ref()
+        .map(|(m, d)| (m, Some(d.as_str())));
+
+    rollover_month_wb(
+        Path::new(&req.source_workbook_path),
+        Path::new(&req.output_path),
+        req.source_sheet_name.as_deref(),
+        req.target_month,
+        req.target_year,
+        req.allow_overwrite_source,
+        sqlite_ref,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn rollover_month_workbook(
+    state: State<'_, AppState>,
+    req: RolloverMonthRequest,
+) -> Result<RolloverMonthResult, String> {
+    rollover_month_workbook_service(&state.db, req)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +548,7 @@ mod tests {
                     write_note_lech: false,
                     allow_overwrite_source: false,
                     prev_date_label: None,
+                    include_kitchen_loss_in_monthly_export: false,
                 },
             },
         )
@@ -480,6 +578,7 @@ mod tests {
                 paired_item_id: None,
                 note: "Lần 1".to_string(),
                 resolution_status: Some("chưa xử lý".to_string()),
+                push_to_system_tasks: true,
             }],
             export_options: ExportOptions {
                 mode: ExportMode::ModeBClean,
@@ -490,6 +589,7 @@ mod tests {
                 write_note_lech: true,
                 allow_overwrite_source: false,
                 prev_date_label: None,
+                include_kitchen_loss_in_monthly_export: false,
             },
         };
         finalize_and_export_service(&db, req.clone()).unwrap();
@@ -533,6 +633,7 @@ mod tests {
                     write_note_lech: false,
                     allow_overwrite_source: false,
                     prev_date_label: Some("2026-12-23".to_string()),
+                    include_kitchen_loss_in_monthly_export: false,
                 },
             },
         )
@@ -582,6 +683,7 @@ mod tests {
                     write_note_lech: false,
                     allow_overwrite_source: false,
                     prev_date_label: None,
+                    include_kitchen_loss_in_monthly_export: false,
                 },
             },
         )
@@ -623,6 +725,7 @@ mod tests {
                     write_note_lech: false,
                     allow_overwrite_source: false,
                     prev_date_label: Some("2026-12-31".to_string()),
+                    include_kitchen_loss_in_monthly_export: false,
                 },
             },
         );

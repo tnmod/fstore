@@ -1064,5 +1064,39 @@ export const devPreviewMock = {
     newMasterRowsAdded: 0,
     warnings: [],
   }),
+  previewRolloverMonth: async (
+    _path: string,
+    sourceSheetName?: string | null,
+    targetMonth?: number | null,
+    targetYear?: number | null,
+  ) => {
+    const tm = targetMonth ?? 1;
+    const ty = targetYear ?? 2027;
+    return {
+      sourceSheetName: sourceSheetName ?? "THÁNG 12",
+      sourceMonth: 12,
+      sourceYear: 2026,
+      targetMonth: tm,
+      targetYear: ty,
+      targetSheetName: `THÁNG ${tm}`,
+      targetNoteSheetName: `NOTE LỆCH THÁNG ${tm}`,
+      targetKitchenSheetName: `HỦY BÁNH BẾP T${tm}`,
+      closingSourceDate: "2026-12-31",
+      skuCount: 142,
+      alreadyExists: false,
+      existingSheets: [],
+    };
+  },
+  rolloverMonthWorkbook: async (req: {
+    outputPath: string;
+    targetMonth: number;
+  }) => ({
+    outputPath: req.outputPath,
+    targetSheetName: `THÁNG ${req.targetMonth}`,
+    targetNoteSheetName: `NOTE LỆCH THÁNG ${req.targetMonth}`,
+    targetKitchenSheetName: `HỦY BÁNH BẾP T${req.targetMonth}`,
+    skuCount: 142,
+    closingSourceDate: "2026-12-31",
+  }),
   revealInExplorer: async () => undefined,
 };

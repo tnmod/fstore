@@ -26,7 +26,7 @@ pub fn max_semver_str(a: &str, b: &str) -> String {
 use crate::models::{
     DiscrepancyLogInput, DiscrepancyLogRecord, DraftPayload, ExclusionRule, ExclusionRuleType,
     KitchenLossContribution, MasterItem, ReconciliationRow, SessionDetail, SessionSummary,
-    SkuAlias, SourceMode,
+    SkuAlias, SourceMode, SystemTaskEntry,
 };
 
 #[derive(Debug, Error)]
@@ -95,6 +95,7 @@ impl Database {
         conn.execute_batch(include_str!("schema.sql"))?;
         Self::migrate_reconciliation_lines_columns(&conn)?;
         Self::migrate_reconciliation_sessions_columns(&conn)?;
+        Self::migrate_discrepancy_and_system_tasks(&conn)?;
         Self::sync_app_meta(&conn)?;
         Ok(())
     }
@@ -267,6 +268,34 @@ impl Database {
                 [],
             )?;
         }
+        Ok(())
+    }
+
+    fn migrate_discrepancy_and_system_tasks(conn: &Connection) -> Result<(), DbError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(discrepancy_logs)")?;
+        let existing: std::collections::HashSet<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+        if !existing.contains("push_to_system_tasks") {
+            conn.execute(
+                "ALTER TABLE discrepancy_logs ADD COLUMN push_to_system_tasks INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS system_task_exports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reconcile_date TEXT NOT NULL,
+                note_sheet_name TEXT NOT NULL,
+                sell_sku TEXT NOT NULL,
+                sell_name TEXT NOT NULL,
+                press_sku TEXT NOT NULL,
+                press_name TEXT NOT NULL,
+                qty REAL NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );",
+        )?;
         Ok(())
     }
 
@@ -724,8 +753,8 @@ impl Database {
             tx.execute(
                 "INSERT INTO discrepancy_logs
                    (session_id, reconcile_date, item_id, item_name, diff_qty, reason_type,
-                    paired_item_id, note, resolution_status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    paired_item_id, note, resolution_status, push_to_system_tasks)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     session_id,
                     reconcile_date,
@@ -736,6 +765,7 @@ impl Database {
                     log.paired_item_id.as_deref().map(norm_code),
                     log.note,
                     status,
+                    i64::from(log.push_to_system_tasks),
                 ],
             )?;
         }
@@ -907,7 +937,7 @@ impl Database {
 
         let mut log_stmt = conn.prepare(
             "SELECT id, session_id, reconcile_date, item_id, item_name, diff_qty,
-                    reason_type, paired_item_id, note, resolution_status, created_at
+                    reason_type, paired_item_id, note, resolution_status, push_to_system_tasks, created_at
              FROM discrepancy_logs WHERE session_id = ?1 ORDER BY id ASC",
         )?;
         let discrepancy_logs = log_stmt
@@ -923,7 +953,8 @@ impl Database {
                     paired_item_id: row.get(7)?,
                     note: row.get(8)?,
                     resolution_status: row.get(9)?,
-                    created_at: row.get(10)?,
+                    push_to_system_tasks: row.get::<_, i64>(10)? != 0,
+                    created_at: row.get(11)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -961,6 +992,7 @@ impl Database {
                     paired_item_id: log.paired_item_id.clone(),
                     note: log.note.clone(),
                     resolution_status: Some(log.resolution_status.clone()),
+                    push_to_system_tasks: log.push_to_system_tasks,
                 },
             );
         }
@@ -1063,6 +1095,62 @@ impl Database {
             |row| row.get(0),
         )?;
         Ok(n)
+    }
+
+    pub fn list_system_task_exports_for_date(
+        &self,
+        reconcile_date: &str,
+        note_sheet_name: &str,
+    ) -> Result<Vec<SystemTaskEntry>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let mut stmt = conn.prepare(
+            "SELECT sell_sku, sell_name, press_sku, press_name, qty
+             FROM system_task_exports
+             WHERE reconcile_date = ?1 AND note_sheet_name = ?2
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![reconcile_date, note_sheet_name], |row| {
+            Ok(SystemTaskEntry {
+                sell_sku: row.get(0)?,
+                sell_name: row.get(1)?,
+                press_sku: row.get(2)?,
+                press_name: row.get(3)?,
+                qty: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn replace_system_task_exports_for_date(
+        &self,
+        reconcile_date: &str,
+        note_sheet_name: &str,
+        tasks: &[SystemTaskEntry],
+    ) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM system_task_exports WHERE reconcile_date = ?1 AND note_sheet_name = ?2",
+            params![reconcile_date, note_sheet_name],
+        )?;
+        for t in tasks {
+            tx.execute(
+                "INSERT INTO system_task_exports
+                   (reconcile_date, note_sheet_name, sell_sku, sell_name, press_sku, press_name, qty)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    reconcile_date,
+                    note_sheet_name,
+                    norm_code(&t.sell_sku),
+                    t.sell_name.trim(),
+                    norm_code(&t.press_sku),
+                    t.press_name.trim(),
+                    t.qty,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -1232,6 +1320,7 @@ mod tests {
             paired_item_id: None,
             note: "Kiểm tra lại".to_string(),
             resolution_status: Some("chưa xử lý".to_string()),
+            push_to_system_tasks: true,
         }];
 
         db.finalize_session_atomic(
