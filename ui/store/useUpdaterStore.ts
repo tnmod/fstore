@@ -360,7 +360,13 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       });
 
       set({ installStatus: "installing", percent: 100 });
-      await relaunchApp();
+      try {
+        await relaunchApp();
+      } catch {
+        const msg = `Đã cài đặt xong v${item.version}, nhưng không thể tự khởi động lại. Vui lòng đóng và mở lại fstore thủ công.`;
+        set({ installStatus: "error", installError: msg });
+        toast.warning(msg);
+      }
     } catch (err) {
       const msg = extractErrorMessage(
         err,

@@ -1567,4 +1567,39 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn test_clean_machine_day0_init_migrations_and_user_dir_only() {
+        let unique = format!(
+            "fstore_day0_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        );
+        let temp_dir = std::env::temp_dir().join(unique);
+        let nested_dir = temp_dir.join("nested_appdata");
+        let db_path = nested_dir.join("fstore.db");
+        assert!(!nested_dir.exists());
+
+        let db = Database::open(&db_path).unwrap();
+        assert!(db_path.exists());
+        assert!(db.list_master_items(false).unwrap().is_empty());
+        assert!(db.list_finalized_sessions().unwrap().is_empty());
+        assert!(db.load_latest_draft().unwrap().is_none());
+        assert!(db.list_sku_aliases().unwrap().len() >= 2);
+        assert!(db.list_exclusion_rules(false).unwrap().len() >= 25);
+        assert_eq!(db.get_min_compatible_version().unwrap(), "1.0.0");
+        assert!(db
+            .list_system_task_exports_for_date("2026-12-31", "NOTE LỆCH THÁNG 12")
+            .unwrap()
+            .is_empty());
+
+        let backup = db
+            .create_backup("before_v1.1.0")
+            .unwrap()
+            .expect("backup created on fresh Day 0 db");
+        assert!(backup.starts_with(nested_dir.join("backups")));
+        assert!(backup.exists());
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

@@ -10,7 +10,7 @@
 ## 1. Tóm tắt bài toán & Mục tiêu sản phẩm (Intent & Why)
 
 ### 1.1 Bối cảnh hiện tại
-Cuối mỗi ngày tại cửa hàng (**PARIS BAGUETTE - Sky Garden**), nhân viên phải mất nhiều thời gian ghép thủ công 5 file Excel bằng `VLOOKUP` và copy/paste để tính cột `CHÊNH LỆCH` cho ~142 mã sản phẩm bán ra. Quy trình thủ công đang gặp 4 nhóm vấn đề thực tế đã kiểm chứng trên dữ liệu ngày 28/12/2026:
+Cuối mỗi ngày tại cửa hàng (**cửa hàng mẫu (Store Demo)**), nhân viên phải mất nhiều thời gian ghép thủ công 5 file Excel bằng `VLOOKUP` và copy/paste để tính cột `CHÊNH LỆCH` cho ~142 mã sản phẩm bán ra. Quy trình thủ công đang gặp 4 nhóm vấn đề thực tế đã kiểm chứng trên dữ liệu ngày 28/12/2026:
 1. **Dữ liệu web POS/ERP không đồng nhất**: File bán hàng (`accounting_general_item`) tách cùng 1 mã hàng thành nhiều dòng theo mức giá (hàng bán thường vs combo/tặng 0₫); file Nhập/Xuất trộn lẫn nguyên vật liệu, bột, đồ uống, hàng B2B; một số mặt hàng lệch mã giữa POS và Kho/CK (vd `VN102159` ↔ `VN201074`); hệ thống xuất kho thỉnh thoảng phát sinh lỗi định lượng BOM gây ra số lẻ thập phân (`139.584`, `48,000`).
 2. **Thao tác Excel thủ công dễ sai sót**: Dễ tráo mã–tên (`VN102416`↔`VN102417`), quên cộng dòng 0₫ khi `VLOOKUP`, quên thêm mã bánh mùa vụ mới vào `Sheet2`, gõ sai ngày/tháng (`14/13/2026`, trùng block ngày `20/12`), hoặc mã viết thường (`vn102378`).
 3. **Khó rà soát nguyên nhân lệch**: Khi có nhiều dòng `CHÊNH LỆCH ≠ 0`, nhân viên phải dò mắt thủ công để tìm các cặp bấm nhầm đối xứng (`+k` / `-k`, ví dụ cặp Cookie, cặp Loaf bread).
@@ -149,7 +149,7 @@ sequenceDiagram
 |---|---|---|---|---|---|---|---|
 | 1 | **File Tổng tháng** (`PHIẾU CHÊNH LỆCH SP BÁN.xlsx`) | Tự chọn sheet tên `THÁNG <MM>` gần nhất | Dòng `5` (header ở dòng 1–4) | Cột `A` (`item_id`) | Cột `B` (`item_name`) | Cột `TỒN CUỐI NGÀY` của block ngày nguồn (cột thứ 5 trong mỗi block 6 cột bắt đầu từ `J`) | Cột `C` (`unit_id`). **Quy tắc đọc ngày của từng block**: **luôn ưu tiên đọc ngày từ Dòng 2, cột thứ 2 của block 6 cột** (`K2, Q2, ..., FW2`, luôn chứa Excel `datetime` hợp lệ); chỉ fallback sang Dòng 1 (`J1, P1, ..., FV1`) khi Dòng 2 trống hoặc không parse được *(tránh lỗi đảo tháng/ngày kiểu Mỹ và lỗi gõ nhầm `14/13/2026`–`17/13/2026` ở Dòng 1)* |
 | 2 | **Báo cáo Nhập kho** (`BAO_CAO_TONG_HOP_NHAP_KHO...`) — *nhiều file* | `Dữ liệu` (hoặc sheet đầu) | Dòng `5` (header dòng 3–4, bỏ dòng tổng cuối khi cột `G` rỗng) | Cột `G` (`Hàng hoá -> Mã`) | Cột `H` (`Hàng hoá -> Tên`) | Cột `O` (`ĐVT chính -> Số lượng`) | Cột `I`/`J` (`Nhóm hàng hoá`), Cột `M` (`Mã ĐVT`), dòng `2` (`Từ ngày - Đến ngày`) |
-| 3 | **Báo cáo Bán hàng POS** (`accounting_general_item...`) | Sheet đầu tiên (`180424-PARIS BAGUETTE - Sky Ga`; *bỏ qua sheet `Tất cả cửa hàng` trừ khi user chọn*) | Dòng `3` (header dòng 2, bỏ dòng tổng cuối khi cột `A` là `-` hoặc rỗng) | Cột `A` (`Mã hàng`) | Cột `B` (`Tên hàng`) | Cột `F` (`Số lượng`) | Cột `C`/`D` (`Nhóm món` / `Loại món`), **Cột `K` (`Giá bán`)** để nhận biết dòng 0₫ *(lưu ý: Cột `L` là `Thành tiền`; trên Sheet 2 `Tất cả cửa hàng` các cột dịch sang phải +1 do có thêm cột `A = Cửa hàng`)*, dòng `1` (ngày báo cáo) |
+| 3 | **Báo cáo Bán hàng POS** (`accounting_general_item...`) | Sheet đầu tiên (`<Mã-Cửa-Hàng>`; *bỏ qua sheet `Tất cả cửa hàng` trừ khi user chọn*) | Dòng `3` (header dòng 2, bỏ dòng tổng cuối khi cột `A` là `-` hoặc rỗng) | Cột `A` (`Mã hàng`) | Cột `B` (`Tên hàng`) | Cột `F` (`Số lượng`) | Cột `C`/`D` (`Nhóm món` / `Loại món`), **Cột `K` (`Giá bán`)** để nhận biết dòng 0₫ *(lưu ý: Cột `L` là `Thành tiền`; trên Sheet 2 `Tất cả cửa hàng` các cột dịch sang phải +1 do có thêm cột `A = Cửa hàng`)*, dòng `1` (ngày báo cáo) |
 | 4 | **Báo cáo Xuất hủy** (`BAO_CAO_TONG_HOP_XUAT_KHO...`) — *nhiều file* | `Dữ liệu` (hoặc sheet đầu) | Dòng `5` (header dòng 3–4, bỏ dòng tổng cuối khi cột `G` rỗng) | Cột `G` (`Hàng hoá -> Mã`) | Cột `H` (`Hàng hoá -> Tên`) | Cột `O` (`ĐVT chính -> Số lượng`) | Cột `B` (`Sản phẩm -> Mã`) & Cột `F` (`Số lượng sản phẩm`) để phát hiện dòng bung NVL lỗi BOM như `VN102416` = 48,000; Cột `I`/`J` (`Nhóm hàng hoá`) |
 | 5 | **Kiểm kê cuối ngày** (`FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx`) | `Dữ liệu dùng để import` (hoặc sheet có dòng 2 chứa `item_id`) | Dòng `3` | Cột `A` (`item_id`) | Cột `B` (`item_name`) | Cột `D` (`quantity`) | Cột `C` (`unit_id`) |
 
@@ -295,7 +295,7 @@ Hỗ trợ **2 chế độ xuất**, người dùng chọn tại Bước 3:
 
 ```text
 +-----------------------------------------------------------------------------------+
-| [Logo] fstore   |  Cửa hàng: PARIS BAGUETTE - Sky Garden    [Ngày: 28/12/2026]    |
+| [Logo] fstore   |  Cửa hàng: Store Demo    [Ngày: 28/12/2026]    |
 +-----------------+-----------------------------------------------------------------+
 | SIDEBAR         |  MAIN WORKSPACE                                                 |
 |                 |                                                                 |

@@ -244,7 +244,9 @@ export function MasterListTab() {
                   colSpan={6}
                   className="text-center py-10 text-xs text-muted-foreground"
                 >
-                  Chưa có sản phẩm nào khớp bộ lọc.
+                  {masterItems.length === 0
+                    ? "Chưa có sản phẩm nào trong danh mục. Bấm “Lấy từ file tháng” ở góc trên hoặc chạy đối chiếu ngày đầu tiên để tự động đồng bộ."
+                    : "Không tìm thấy sản phẩm nào khớp bộ lọc."}
                 </TableCell>
               </TableRow>
             ) : (

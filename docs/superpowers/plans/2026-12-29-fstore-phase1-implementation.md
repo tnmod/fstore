@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 1.101+, Tauri v2 (`tauri`, `tauri-plugin-dialog`), `calamine`, `umya-spreadsheet`, `rusqlite` (bundled), `chrono`, `thiserror`, `serde`/`serde_json`; React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, shadcn/ui (Radix UI), Lucide icons, Zustand 5.
 
-**Spec:** [2026-12-29-fstore-daily-reconciliation-design.md](file:///c:/Games/fstore/docs/superpowers/specs/2026-12-29-fstore-daily-reconciliation-design.md)
+**Spec:** [2026-12-29-fstore-daily-reconciliation-design.md](../specs/2026-12-29-fstore-daily-reconciliation-design.md)
 
 ## Global Constraints
 

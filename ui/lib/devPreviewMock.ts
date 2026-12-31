@@ -18,11 +18,11 @@ import type {
 } from "@/types/fstore";
 
 export const SAMPLE_DEMO_PATHS = [
-  "C:/Games/fstore/example/output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx",
-  "C:/Games/fstore/example/input/28-12/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
-  "C:/Games/fstore/example/input/28-12/accounting_general_item--28_12_26.xlsx",
-  "C:/Games/fstore/example/input/28-12/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
-  "C:/Games/fstore/example/input/28-12/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx",
+  "demo/output/PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx",
+  "demo/input/28-12/BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
+  "demo/input/28-12/accounting_general_item--28_12_26.xlsx",
+  "demo/input/28-12/BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(28_12_2026-28_12_2026).xlsx",
+  "demo/input/28-12/FILE_NHAP_MAU_KIEM_KE_DAILY.xlsx",
 ];
 
 let mockMasterItems: MasterItem[] = [
@@ -424,7 +424,7 @@ let mockSessions: SessionDetail[] = [
       sourceMode: "excel",
       sourceWorkbookPath: SAMPLE_DEMO_PATHS[0],
       sourceSheetName: "THÁNG 12",
-      outputExcelPath: "C:/Games/fstore/example/output/PHIEU_CHENH_LECH_20261227.xlsx",
+      outputExcelPath: "demo/output/PHIEU_CHENH_LECH_20261227.xlsx",
       totalItems: 142,
       matchedCount: 140,
       discrepancyCount: 2,
@@ -457,7 +457,7 @@ let mockSessions: SessionDetail[] = [
       sourceMode: "sqlite",
       sourceWorkbookPath: SAMPLE_DEMO_PATHS[0],
       sourceSheetName: "THÁNG 12",
-      outputExcelPath: "C:/Games/fstore/example/output/DOI_CHIEU_20261226.xlsx",
+      outputExcelPath: "demo/output/DOI_CHIEU_20261226.xlsx",
       totalItems: 142,
       matchedCount: 142,
       discrepancyCount: 0,
@@ -476,7 +476,7 @@ let mockSessions: SessionDetail[] = [
       sourceMode: "excel",
       sourceWorkbookPath: SAMPLE_DEMO_PATHS[0],
       sourceSheetName: "THÁNG 12",
-      outputExcelPath: "C:/Games/fstore/example/output/PHIEU_CHENH_LECH_20261225.xlsx",
+      outputExcelPath: "demo/output/PHIEU_CHENH_LECH_20261225.xlsx",
       totalItems: 140,
       matchedCount: 139,
       discrepancyCount: 1,
@@ -523,7 +523,7 @@ function fileNameOf(path: string): string {
 export const devPreviewMock = {
   pickExcelFiles: async () => SAMPLE_DEMO_PATHS,
   pickSaveExcelPath: async (defaultName: string) =>
-    `C:/Games/fstore/example/output/${defaultName}`,
+    `demo/output/${defaultName}`,
 
   inspectInputFiles: async (
     paths: string[],

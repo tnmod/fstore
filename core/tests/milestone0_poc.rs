@@ -492,13 +492,13 @@ fn poc_umya_roundtrip_on_pristine_and_annotated_done_workbooks() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/milestone0_poc_annotated_out.xlsx");
     run_roundtrip_poc(&annotated_in, &annotated_out, true);
 
-    // 2. Also test on the pristine original backup (ends at GA, 7 sheets, no GB) if present
-    let pristine_in = PathBuf::from(
-        r"C:\Users\Administrator\.gemini\antigravity\brain\ed19f17b-26df-47e3-baed-7ca98a60f7a9\scratch\backup_example\output\PHIẾU CHÊNH LỆCH SP BÁN_DONE.xlsx",
-    );
-    if pristine_in.exists() {
-        let pristine_out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/milestone0_poc_pristine_out.xlsx");
-        run_roundtrip_poc(&pristine_in, &pristine_out, false);
+    // 2. Also test on an optional pristine backup workbook provided via env var
+    if let Some(pristine_path) = std::env::var_os("FSTORE_POC_PRISTINE_PATH") {
+        let pristine_in = PathBuf::from(pristine_path);
+        if pristine_in.exists() {
+            let pristine_out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target/milestone0_poc_pristine_out.xlsx");
+            run_roundtrip_poc(&pristine_in, &pristine_out, false);
+        }
     }
 }
