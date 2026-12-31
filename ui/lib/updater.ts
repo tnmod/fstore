@@ -4,7 +4,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 
 import { isTauriRuntime } from "@/lib/tauri";
 
-export const FALLBACK_APP_VERSION = "1.0.5";
+export const FALLBACK_APP_VERSION = "1.1.0";
 
 export type ReleaseAction = "current" | "update" | "select" | "downgrade";
 
