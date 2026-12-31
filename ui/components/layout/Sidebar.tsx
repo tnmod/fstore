@@ -19,6 +19,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { splitWarningsByTier } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useNavigationStore, type AppRoute } from "@/store/useNavigationStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -66,9 +67,9 @@ export function Sidebar() {
   const discrepancyCount = useReconcileStore(
     (s) => s.result?.summary.discrepancyCount ?? 0,
   );
-  const warningCount = useReconcileStore(
-    (s) => s.result?.summary.warningCount ?? 0,
-  );
+  const warnings = useReconcileStore((s) => s.result?.warnings);
+  const { dataAlerts, unmappedInfo } = splitWarningsByTier(warnings ?? []);
+  const warningCount = dataAlerts.length + unmappedInfo.length;
   const { theme, setTheme, resolvedTheme, systemTheme, toggleTheme } =
     useThemeStore();
   const currentVersion = useUpdaterStore((s) => s.currentVersion);
@@ -212,10 +213,32 @@ export function Sidebar() {
           <button
             type="button"
             onClick={() => setActiveRoute("reconcile")}
-            className="motion-item-enter w-full text-left mt-2 rounded-md border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] px-2.5 py-1.5 text-[11px] text-[var(--diff-surplus-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+            className={cn(
+              "motion-item-enter w-full text-left mt-2 rounded-md border px-2.5 py-1.5 text-[11px] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+              dataAlerts.length > 0
+                ? "border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)]"
+                : "border-border bg-muted/60 text-muted-foreground hover:text-foreground",
+            )}
           >
-            Có <strong className="tabular-nums">{warningCount}</strong> mục cần
-            kiểm tra.
+            {dataAlerts.length > 0 ? (
+              <>
+                Có <strong className="tabular-nums">{dataAlerts.length}</strong>{" "}
+                cảnh báo dữ liệu
+                {unmappedInfo.length > 0 ? (
+                  <>
+                    {" "}
+                    · <strong className="tabular-nums">{unmappedInfo.length}</strong>{" "}
+                    mã mới
+                  </>
+                ) : null}
+                .
+              </>
+            ) : (
+              <>
+                <strong className="tabular-nums">{unmappedInfo.length}</strong>{" "}
+                mã ngoài danh mục (không chặn xuất).
+              </>
+            )}
           </button>
         ) : null}
 

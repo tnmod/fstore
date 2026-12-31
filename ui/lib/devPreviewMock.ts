@@ -74,6 +74,13 @@ let mockExclusions: ExclusionRule[] = [
   { id: 12, ruleType: "GROUP", pattern: "1700", isActive: true },
   { id: 13, ruleType: "NAME_CONTAINS", pattern: "(SEMI)", isActive: true },
   { id: 14, ruleType: "CODE_PREFIX", pattern: "VN9", isActive: true },
+  { id: 15, ruleType: "CODE_PREFIX", pattern: "MY6", isActive: true },
+  { id: 16, ruleType: "CODE_PREFIX", pattern: "MY7", isActive: true },
+  { id: 17, ruleType: "CODE_PREFIX", pattern: "MY9", isActive: true },
+  { id: 18, ruleType: "CODE_PREFIX", pattern: "KR6", isActive: true },
+  { id: 19, ruleType: "CODE_PREFIX", pattern: "VN3", isActive: true },
+  { id: 20, ruleType: "NAME_CONTAINS", pattern: "CANDLE", isActive: true },
+  { id: 21, ruleType: "NAME_CONTAINS", pattern: "PAPER CUP", isActive: true },
 ];
 
 let mockDraft: DraftPayload | null = null;
@@ -1006,6 +1013,15 @@ export const devPreviewMock = {
     const saved = { ...rule, pattern, id: Date.now() };
     mockExclusions = [...mockExclusions, saved];
     return saved;
+  },
+  bulkUpsertExclusionRules: async (rules: ExclusionRule[]) => {
+    let count = 0;
+    for (const r of rules) {
+      if (!r.pattern.trim()) continue;
+      await devPreviewMock.upsertExclusionRule(r);
+      count += 1;
+    }
+    return count;
   },
   deleteExclusionRule: async (id: number) => {
     mockExclusions = mockExclusions.filter((r) => r.id !== id);

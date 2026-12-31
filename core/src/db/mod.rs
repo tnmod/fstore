@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
 pub const CURRENT_DB_SCHEMA_VERSION: i64 = 1;
+pub const CURRENT_EXCLUSION_SEED_VERSION: i64 = 2;
 pub const APP_MIN_ROLLBACK_VERSION: &str = "1.0.0";
 
 pub fn max_semver_str(a: &str, b: &str) -> String {
@@ -96,6 +97,7 @@ impl Database {
         Self::migrate_reconciliation_lines_columns(&conn)?;
         Self::migrate_reconciliation_sessions_columns(&conn)?;
         Self::migrate_discrepancy_and_system_tasks(&conn)?;
+        Self::migrate_exclusion_rules_seed_v2(&conn)?;
         Self::sync_app_meta(&conn)?;
         Ok(())
     }
@@ -139,6 +141,45 @@ impl Database {
                 value = excluded.value,
                 updated_at = datetime('now')",
             params![next_min],
+        )?;
+        Ok(())
+    }
+
+    fn migrate_exclusion_rules_seed_v2(conn: &Connection) -> Result<(), DbError> {
+        let current: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key = 'exclusion_rules_seed_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let ver = current.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        if ver >= CURRENT_EXCLUSION_SEED_VERSION {
+            return Ok(());
+        }
+        const SEED_V2: &[(&str, &str)] = &[
+            ("CODE_PREFIX", "MY6"),
+            ("CODE_PREFIX", "MY7"),
+            ("CODE_PREFIX", "MY9"),
+            ("CODE_PREFIX", "KR6"),
+            ("CODE_PREFIX", "VN3"),
+            ("NAME_CONTAINS", "CANDLE"),
+            ("NAME_CONTAINS", "PAPER CUP"),
+        ];
+        for (rule_type, pattern) in SEED_V2 {
+            conn.execute(
+                "INSERT OR IGNORE INTO exclusion_rules (rule_type, pattern, is_active)
+                 VALUES (?1, ?2, 1)",
+                params![rule_type, pattern],
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO app_meta (key, value, updated_at)
+             VALUES ('exclusion_rules_seed_version', ?1, datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = datetime('now')",
+            params![CURRENT_EXCLUSION_SEED_VERSION.to_string()],
         )?;
         Ok(())
     }
@@ -569,6 +610,46 @@ impl Database {
             },
         )?;
         Ok(out)
+    }
+
+    pub fn bulk_upsert_exclusion_rules(&self, rules: &[ExclusionRule]) -> Result<usize, DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Lock)?;
+        let tx = conn.transaction()?;
+        let mut saved = 0usize;
+        for rule in rules {
+            let rt = rule.rule_type.as_db_str();
+            let pattern = rule.pattern.trim();
+            if pattern.is_empty() {
+                continue;
+            }
+            if let Some(id) = rule.id {
+                tx.execute(
+                    "UPDATE exclusion_rules SET rule_type = ?1, pattern = ?2, is_active = ?3 WHERE id = ?4",
+                    params![rt, pattern, i64::from(rule.is_active), id],
+                )?;
+            } else if let Some(existing_id) = tx
+                .query_row(
+                    "SELECT id FROM exclusion_rules WHERE rule_type = ?1 AND UPPER(pattern) = UPPER(?2) LIMIT 1",
+                    params![rt, pattern],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+            {
+                tx.execute(
+                    "UPDATE exclusion_rules SET is_active = ?1 WHERE id = ?2",
+                    params![i64::from(rule.is_active), existing_id],
+                )?;
+            } else {
+                tx.execute(
+                    "INSERT INTO exclusion_rules (rule_type, pattern, is_active)
+                     VALUES (?1, ?2, ?3)",
+                    params![rt, pattern, i64::from(rule.is_active)],
+                )?;
+            }
+            saved += 1;
+        }
+        tx.commit()?;
+        Ok(saved)
     }
 
     pub fn delete_exclusion_rule(&self, id: i64) -> Result<(), DbError> {
@@ -1601,5 +1682,83 @@ mod tests {
 
         drop(db);
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_exclusion_rules_seed_v2_runs_once_and_respects_user_deletion() {
+        let unique = format!(
+            "fstore_seed_v2_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        );
+        let temp_dir = std::env::temp_dir().join(unique);
+        let db_path = temp_dir.join("fstore.db");
+
+        {
+            let db = Database::open(&db_path).unwrap();
+            let rules = db.list_exclusion_rules(true).unwrap();
+            for pat in ["MY6", "MY7", "MY9", "KR6", "VN3", "CANDLE", "PAPER CUP"] {
+                assert!(
+                    rules.iter().any(|r| r.pattern.eq_ignore_ascii_case(pat)),
+                    "missing seed v2 rule {pat}"
+                );
+            }
+            let vn3_id = rules
+                .iter()
+                .find(|r| r.rule_type == ExclusionRuleType::CodePrefix && r.pattern == "VN3")
+                .and_then(|r| r.id)
+                .unwrap();
+            db.delete_exclusion_rule(vn3_id).unwrap();
+        }
+
+        // Re-opening must NOT re-insert the user-deleted VN3 rule
+        {
+            let db = Database::open(&db_path).unwrap();
+            let rules = db.list_exclusion_rules(false).unwrap();
+            assert!(
+                !rules
+                    .iter()
+                    .any(|r| r.rule_type == ExclusionRuleType::CodePrefix && r.pattern == "VN3"),
+                "VN3 rule should stay deleted after reopen"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_bulk_upsert_exclusion_rules_atomic_and_dedup() {
+        let db = Database::open_in_memory().unwrap();
+        let before = db.list_exclusion_rules(false).unwrap().len();
+        let saved = db
+            .bulk_upsert_exclusion_rules(&[
+                ExclusionRule {
+                    id: None,
+                    rule_type: ExclusionRuleType::CodeExact,
+                    pattern: "TEST_SKU_1".to_string(),
+                    is_active: true,
+                },
+                ExclusionRule {
+                    id: None,
+                    rule_type: ExclusionRuleType::CodeExact,
+                    pattern: " test_sku_1 ".to_string(),
+                    is_active: true,
+                },
+                ExclusionRule {
+                    id: None,
+                    rule_type: ExclusionRuleType::CodeExact,
+                    pattern: "   ".to_string(),
+                    is_active: true,
+                },
+                ExclusionRule {
+                    id: None,
+                    rule_type: ExclusionRuleType::CodeExact,
+                    pattern: "TEST_SKU_2".to_string(),
+                    is_active: true,
+                },
+            ])
+            .unwrap();
+        assert_eq!(saved, 3);
+        let after = db.list_exclusion_rules(false).unwrap().len();
+        assert_eq!(after, before + 2);
     }
 }

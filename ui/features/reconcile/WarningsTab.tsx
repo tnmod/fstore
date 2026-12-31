@@ -1,19 +1,21 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Ban,
   CheckCircle2,
   GitMerge,
+  Info,
   PlusCircle,
   Search,
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Collapse, PresenceList } from "@/components/ui/motion";
 import {
   Dialog,
@@ -33,7 +35,9 @@ import {
 import {
   formatQty,
   humanizeWarningMessage,
+  looksLikeNonFoodOrSupply,
   sourceShortLabel,
+  splitWarningsByTier,
 } from "@/lib/format";
 import { useConfigStore } from "@/store/useConfigStore";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -53,6 +57,7 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
 
   const upsertAlias = useConfigStore((s) => s.upsertAlias);
   const upsertRule = useConfigStore((s) => s.upsertRule);
+  const bulkUpsertRules = useConfigStore((s) => s.bulkUpsertRules);
 
   const [aliasModalWarning, setAliasModalWarning] =
     useState<ValidationWarning | null>(null);
@@ -64,8 +69,27 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
   const [selectedTargetCode, setSelectedTargetCode] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const [selectedNewIds, setSelectedNewIds] = useState<string[]>([]);
+  const [bulkIgnoreOpen, setBulkIgnoreOpen] = useState(false);
+  const [bulkIgnoreTargets, setBulkIgnoreTargets] = useState<ValidationWarning[]>([]);
+  const [bulkIgnoreBusy, setBulkIgnoreBusy] = useState(false);
+
+  const v3NewItems = useMemo(
+    () => (result?.warnings ?? []).filter((w) => w.kind === "NEW_PRODUCT_SKU"),
+    [result?.warnings],
+  );
+
+  useEffect(() => {
+    const valid = new Set(v3NewItems.map((w) => w.itemId));
+    setSelectedNewIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [v3NewItems]);
+
   if (!result) return null;
 
+  const { dataAlerts, unmappedInfo } = splitWarningsByTier(result.warnings);
   const v0Kitchen = result.warnings.filter(
     (w) =>
       w.kind === "MISSING_EXPORT_REPORT_FOR_KITCHEN_LOSS" ||
@@ -78,9 +102,68 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
       w.kind === "BOM_ANOMALY" ||
       w.kind === "DUPLICATE_INVENTORY_ROW",
   );
+  const v1MissingInv = result.warnings.filter(
+    (w) => w.kind === "MISSING_FROM_INVENTORY",
+  );
   const v2 = result.warnings.filter((w) => w.kind === "NAME_CODE_MISMATCH");
   const v3Alias = result.warnings.filter((w) => w.kind === "ALIAS_SUGGESTION");
-  const v3New = result.warnings.filter((w) => w.kind === "NEW_PRODUCT_SKU");
+  const v3New = v3NewItems;
+
+  const allNewSelected =
+    v3New.length > 0 && selectedNewIds.length === v3New.length;
+  const toggleNewSelection = (itemId: string, checked: boolean) => {
+    setSelectedNewIds((prev) =>
+      checked
+        ? prev.includes(itemId)
+          ? prev
+          : [...prev, itemId]
+        : prev.filter((id) => id !== itemId),
+    );
+  };
+  const toggleSelectAllNew = () => {
+    if (allNewSelected) setSelectedNewIds([]);
+    else setSelectedNewIds(v3New.map((w) => w.itemId));
+  };
+  const openBulkIgnoreDialog = () => {
+    const targets =
+      selectedNewIds.length > 0
+        ? v3New.filter((w) => selectedNewIds.includes(w.itemId))
+        : v3New;
+    if (targets.length === 0) return;
+    setBulkIgnoreTargets(targets);
+    setBulkIgnoreOpen(true);
+  };
+  const handleConfirmBulkIgnore = async () => {
+    if (bulkIgnoreTargets.length === 0) return;
+    setBulkIgnoreBusy(true);
+    setActionError(null);
+    try {
+      const rules = bulkIgnoreTargets.map((w) => ({
+        ruleType: "CODE_EXACT" as const,
+        pattern: w.itemId,
+        isActive: true,
+      }));
+      const saved = await bulkUpsertRules(rules);
+      setBulkIgnoreOpen(false);
+      setSelectedNewIds([]);
+      const ok = await runReconciliation();
+      if (ok) {
+        toast.success(`Đã bỏ qua ${saved} mã khỏi các lần đối chiếu sau`);
+      } else {
+        const msg =
+          useReconcileStore.getState().error ??
+          "Đã lưu quy tắc bỏ qua nhưng không thể tính lại.";
+        setActionError(msg);
+        toast.error(msg);
+      }
+    } catch (err) {
+      const msg = String(err);
+      setActionError(msg);
+      toast.error(msg);
+    } finally {
+      setBulkIgnoreBusy(false);
+    }
+  };
 
   if (result.warnings.length === 0) {
     return (
@@ -194,6 +277,50 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
           </Alert>
         </div>
       </Collapse>
+
+      {/* Tier Summary Banner */}
+      <div className="pb-4">
+        <Alert
+          variant={dataAlerts.length > 0 ? "warning" : "default"}
+          className="bg-card"
+        >
+          {dataAlerts.length > 0 ? (
+            <AlertTriangle strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Info strokeWidth={1.75} aria-hidden="true" />
+          )}
+          <AlertTitle>Tóm tắt mục cần xem</AlertTitle>
+          <AlertDescription>
+            <ul className="space-y-0.5 text-xs mt-0.5 list-disc pl-4">
+              {dataAlerts.length > 0 ? (
+                <li>
+                  <strong className="font-mono tabular-nums">
+                    {dataAlerts.length}
+                  </strong>{" "}
+                  cảnh báo dữ liệu nên kiểm tra trước khi xuất file (số lẻ, sai
+                  định lượng, hủy bếp, tên lệch mã hoặc bỏ sót kiểm kê).
+                </li>
+              ) : (
+                <li>
+                  Không có cảnh báo lỗi dữ liệu nào trong phiên đối chiếu này.
+                </li>
+              )}
+              {unmappedInfo.length > 0 ? (
+                <li>
+                  <strong className="font-mono tabular-nums">
+                    {unmappedInfo.length}
+                  </strong>{" "}
+                  mã ngoài danh mục — có trong file bạn nạp nhưng chưa có trong
+                  bảng tổng tháng và chưa khớp bộ lọc{" "}
+                  <strong>Hàng bỏ qua</strong>. Nếu là nguyên liệu, bao bì hoặc
+                  nến, bạn có thể bấm <strong>Bỏ qua</strong> mà không ảnh hưởng
+                  số liệu xuất Excel.
+                </li>
+              ) : null}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      </div>
 
       {/* V0: Kitchen Loss guardrails */}
       <Collapse open={v0Kitchen.length > 0}>
@@ -366,6 +493,82 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
         </div>
       </Collapse>
 
+      {/* V1-INV: Missing from stocktake */}
+      <Collapse open={v1MissingInv.length > 0}>
+        <div className="pb-4">
+          <section
+            aria-label="Nghi ngờ bỏ sót kiểm kê"
+            className="rounded-lg border border-border bg-card overflow-hidden border-l-[3px] border-l-[var(--diff-surplus-fg)]"
+          >
+            <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <AlertTriangle
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-3.5 text-[var(--diff-surplus-fg)]"
+                  />
+                  Nghi ngờ bỏ sót kiểm kê
+                  <Badge variant="warning" className="font-mono tabular-nums">
+                    {v1MissingInv.length}
+                  </Badge>
+                </h2>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Mã có tồn từ hôm trước và dự kiến vẫn còn tồn cuối ngày, nhưng
+                  không xuất hiện trong file Kiểm kê nên đang tạm tính Tồn cuối =
+                  0.
+                </p>
+              </div>
+            </div>
+            <PresenceList
+              items={v1MissingInv}
+              getKey={(w) => w.id}
+              itemClassName="[&:last-child_.warning-row]:border-b-0"
+              renderItem={(w) => (
+                <div className="warning-row px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40">
+                  <div className="min-w-0 space-y-0.5 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge variant="warning" className="text-[10px]">
+                        Bỏ sót kiểm kê
+                      </Badge>
+                      <span
+                        translate="no"
+                        className="font-mono text-xs font-semibold select-text"
+                      >
+                        {w.itemId}
+                      </span>
+                      <span className="text-xs text-muted-foreground select-text">
+                        {w.itemName}
+                      </span>
+                      {w.quantity != null ? (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-mono tabular-nums"
+                        >
+                          Dự kiến còn {formatQty(w.quantity)}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-[var(--diff-surplus-fg)] select-text">
+                      {humanizeWarningMessage(w.message)}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={() => onJumpToRow(w.itemId)}
+                  >
+                    <Search strokeWidth={1.75} aria-hidden="true" />
+                    Nhảy tới dòng
+                  </Button>
+                </div>
+              )}
+            />
+          </section>
+        </div>
+      </Collapse>
+
       {/* V2 */}
       <Collapse open={v2.length > 0}>
         <div className="pb-4">
@@ -506,12 +709,36 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
                         {w.suggestedMasterName}
                       </span>
                     </div>
-                    <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
-                      {sourceShortLabel(w.source)}
-                      {w.quantity != null ? ` · SL ${formatQty(w.quantity)}` : ""}
-                      {w.similarity != null
-                        ? ` · Giống ${Math.round(w.similarity * 100)}%`
-                        : ""}
+                    <div className="text-[11px] text-muted-foreground">
+                      <span className="font-medium text-foreground/80">
+                        Lý do:
+                      </span>{" "}
+                      Có trong file {sourceShortLabel(w.source)}
+                      {w.quantity != null ? (
+                        <>
+                          {" "}
+                          (SL{" "}
+                          <span className="font-mono tabular-nums">
+                            {formatQty(w.quantity)}
+                          </span>
+                          )
+                        </>
+                      ) : null}{" "}
+                      nhưng chưa có trong bảng tổng tháng — tên gần giống mã{" "}
+                      <span translate="no" className="font-mono">
+                        {w.suggestedMasterCode}
+                      </span>
+                      {w.similarity != null ? (
+                        <>
+                          {" "}
+                          (
+                          <span className="font-mono tabular-nums">
+                            {Math.round(w.similarity * 100)}%
+                          </span>
+                          )
+                        </>
+                      ) : null}
+                      .
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -552,89 +779,213 @@ export function WarningsTab({ onJumpToRow }: WarningsTabProps) {
       <Collapse open={v3New.length > 0}>
         <div className="pb-4">
           <section
-            aria-label="Cảnh báo V3 Nhánh B"
+            aria-label="Mã chưa có trong danh mục"
             className="rounded-lg border border-border bg-card overflow-hidden"
           >
-            <div className="px-4 py-2.5 border-b border-border">
-              <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <PlusCircle
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  className="size-3.5"
-                />
-                Sản phẩm mới chưa có trong danh mục
-                <Badge variant="outline" className="font-mono tabular-nums">
-                  {v3New.length}
-                </Badge>
-              </h2>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Bao gồm cả bánh chỉ xuất hiện lúc kiểm kê. Chọn thêm vào danh mục,
-                gộp vào mã khác hoặc bỏ qua.
-              </p>
+            <div className="px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <PlusCircle
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="size-3.5 text-muted-foreground"
+                  />
+                  Mã chưa có trong danh mục
+                  <Badge variant="outline" className="font-mono tabular-nums">
+                    {v3New.length}
+                  </Badge>
+                </h2>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Các mã này có trong file bạn nạp nhưng chưa có trong bảng tổng
+                  tháng và chưa khớp bộ lọc Hàng bỏ qua. Nếu là nguyên liệu, bao
+                  bì hoặc nến, bấm Bỏ qua để ẩn ở các lần sau — không ảnh hưởng
+                  số liệu xuất Excel.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none px-1.5 py-1 rounded hover:bg-muted/60">
+                  <Checkbox
+                    checked={allNewSelected}
+                    onCheckedChange={toggleSelectAllNew}
+                    aria-label={
+                      allNewSelected
+                        ? "Bỏ chọn tất cả mã chưa có trong danh mục"
+                        : "Chọn tất cả mã chưa có trong danh mục"
+                    }
+                  />
+                  <span>{allNewSelected ? "Bỏ chọn" : "Chọn tất cả"}</span>
+                </label>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isLoading || bulkIgnoreBusy}
+                  onClick={openBulkIgnoreDialog}
+                >
+                  <Ban strokeWidth={1.75} aria-hidden="true" />
+                  {selectedNewIds.length > 0
+                    ? `Bỏ qua đã chọn (${selectedNewIds.length})`
+                    : `Bỏ qua tất cả (${v3New.length})`}
+                </Button>
+              </div>
             </div>
             <PresenceList
               items={v3New}
               getKey={(w) => w.id}
               itemClassName="[&:last-child_.warning-row]:border-b-0"
-              renderItem={(w) => (
-                <div className="warning-row px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        translate="no"
-                        className="font-mono text-xs font-semibold select-text"
+              renderItem={(w) => {
+                const isSelected = selectedNewIds.includes(w.itemId);
+                const likelySupply = looksLikeNonFoodOrSupply(
+                  w.itemName,
+                  w.unitId,
+                );
+                return (
+                  <div className="warning-row px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-3 hover:bg-muted/40">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={(checked) =>
+                          toggleNewSelection(w.itemId, checked === true)
+                        }
+                        aria-label={`Chọn mã ${w.itemId} để bỏ qua`}
+                        className="mt-0.5 shrink-0"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            translate="no"
+                            className="font-mono text-xs font-semibold select-text"
+                          >
+                            {w.itemId}
+                          </span>
+                          <span className="text-xs font-medium select-text">
+                            {w.itemName}
+                          </span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {sourceShortLabel(w.source)}
+                          </Badge>
+                          {likelySupply ? (
+                            <Badge
+                              variant="secondary"
+                              className="text-[10px] font-normal"
+                            >
+                              Có vẻ là vật tư / bao bì
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground leading-snug">
+                          <span className="font-medium text-foreground/80">
+                            Lý do:
+                          </span>{" "}
+                          Có trong file {sourceShortLabel(w.source)} (SL:{" "}
+                          <span className="font-mono tabular-nums">
+                            {w.quantity != null ? formatQty(w.quantity) : "—"}{" "}
+                            {w.unitId ?? "CAI"}
+                          </span>
+                          ) nhưng chưa có trong bảng tổng tháng và chưa khớp quy
+                          tắc bỏ qua.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      <Button
+                        size="sm"
+                        disabled={isLoading}
+                        aria-label={`Thêm mã ${w.itemId} vào danh mục`}
+                        onClick={() => void handleAddToMaster(w)}
                       >
-                        {w.itemId}
-                      </span>
-                      <span className="text-xs font-medium select-text">
-                        {w.itemName}
-                      </span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {sourceShortLabel(w.source)}
-                      </Badge>
-                    </div>
-                    <div className="text-[11px] text-muted-foreground font-mono tabular-nums">
-                      SL: {w.quantity != null ? formatQty(w.quantity) : "—"} ·
-                      ĐVT: {w.unitId ?? "CAI"}
+                        <PlusCircle strokeWidth={1.75} aria-hidden="true" />
+                        Thêm vào danh mục
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Gộp mã ${w.itemId} vào mã khác`}
+                        onClick={() => {
+                          setAliasModalWarning(w);
+                          setSelectedTargetCode("");
+                        }}
+                      >
+                        <GitMerge strokeWidth={1.75} aria-hidden="true" />
+                        Gộp vào mã khác
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="hover:text-destructive"
+                        disabled={isLoading}
+                        aria-label={`Bỏ qua mã ${w.itemId}`}
+                        onClick={() => void handleExcludeSku(w.itemId)}
+                      >
+                        <Ban strokeWidth={1.75} aria-hidden="true" />
+                        Bỏ qua mã này
+                      </Button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                    <Button
-                      size="sm"
-                      disabled={isLoading}
-                      onClick={() => void handleAddToMaster(w)}
-                    >
-                      <PlusCircle strokeWidth={1.75} aria-hidden="true" />
-                      Thêm vào danh mục
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setAliasModalWarning(w);
-                        setSelectedTargetCode("");
-                      }}
-                    >
-                      <GitMerge strokeWidth={1.75} aria-hidden="true" />
-                      Gộp vào mã khác
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="hover:text-destructive"
-                      disabled={isLoading}
-                      onClick={() => void handleExcludeSku(w.itemId)}
-                    >
-                      <Ban strokeWidth={1.75} aria-hidden="true" />
-                      Bỏ qua mã này
-                    </Button>
-                  </div>
-                </div>
-              )}
+                );
+              }}
             />
           </section>
         </div>
       </Collapse>
+
+      {/* Bulk Ignore Confirmation Dialog */}
+      <Dialog
+        open={bulkIgnoreOpen}
+        onOpenChange={(open) => !bulkIgnoreBusy && setBulkIgnoreOpen(open)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Bỏ qua {bulkIgnoreTargets.length} mã ngoài danh mục?
+            </DialogTitle>
+            <DialogDescription>
+              Các mã dưới đây sẽ được thêm vào mục{" "}
+              <strong className="text-foreground">
+                Danh mục → Hàng bỏ qua
+              </strong>{" "}
+              để các lần đối chiếu sau không hiện lại. Bạn luôn có thể gỡ bỏ lại
+              bất cứ lúc nào.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="rounded-md border border-border bg-muted/40 p-3 text-xs space-y-1.5 max-h-48 overflow-y-auto">
+            <div className="flex flex-wrap gap-1.5">
+              {bulkIgnoreTargets.slice(0, 10).map((w) => (
+                <Badge
+                  key={w.itemId}
+                  variant="outline"
+                  className="font-mono text-[10px] bg-card"
+                >
+                  {w.itemId}
+                </Badge>
+              ))}
+              {bulkIgnoreTargets.length > 10 ? (
+                <span className="text-[11px] text-muted-foreground self-center">
+                  và {bulkIgnoreTargets.length - 10} mã khác…
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              autoFocus
+              disabled={bulkIgnoreBusy}
+              onClick={() => setBulkIgnoreOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              disabled={bulkIgnoreBusy}
+              onClick={() => void handleConfirmBulkIgnore()}
+            >
+              <Ban strokeWidth={1.75} aria-hidden="true" />
+              {bulkIgnoreBusy
+                ? "Đang bỏ qua…"
+                : `Xác nhận bỏ qua (${bulkIgnoreTargets.length})`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Manual Alias Dialog */}
       <Dialog

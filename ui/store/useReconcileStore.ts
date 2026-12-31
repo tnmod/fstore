@@ -205,9 +205,34 @@ function rebuildDecimalWarnings(
   return [...nonDecimal, ...decimalWarnings];
 }
 
+function rebuildMissingInventoryWarnings(
+  baseMissingInv: ReconciliationResult["warnings"],
+  rows: ReconciliationRow[],
+): ReconciliationResult["warnings"] {
+  const rowByCode = new Map(rows.map((r) => [r.itemId, r]));
+  const kept: ReconciliationResult["warnings"] = [];
+  for (const w of baseMissingInv) {
+    const row = rowByCode.get(w.itemId);
+    if (!row) continue;
+    if (row.overriddenFields.includes("closingStock")) continue;
+    if (Math.abs(row.closingFinal) >= 1e-6 || row.diff <= 1e-6) continue;
+    const expected = round6(
+      row.prevStockFinal + row.nhapFinal - row.banFinal - row.xuatHuyFinal,
+    );
+    if (expected <= 1e-6) continue;
+    kept.push({
+      ...w,
+      quantity: expected,
+      message: `Tồn đầu ${round6(row.prevStockFinal)} + Nhập ${round6(row.nhapFinal)} − Bán ${round6(row.banFinal)} − Xuất hủy ${round6(row.xuatHuyFinal)} = dự kiến còn ${expected}, nhưng mã này vắng mặt hoàn toàn trong file Kiểm kê nên đang tạm tính Tồn cuối = 0. Kiểm tra lại tủ thực tế xem có bị bỏ sót kiểm kê không.`,
+    });
+  }
+  return kept;
+}
+
 function recomputeResult(
   current: ReconciliationResult,
   overrides: Record<string, OverrideInput>,
+  baseMissingInv: ReconciliationResult["warnings"],
 ): ReconciliationResult {
   const rows = current.rows.map((r) => {
     const ov = overrides[r.itemId];
@@ -266,7 +291,15 @@ function recomputeResult(
     if (r.overriddenFields.length > 0) overridden++;
   }
 
-  const warnings = rebuildDecimalWarnings(current, rows);
+  const withoutMissing = {
+    ...current,
+    warnings: current.warnings.filter((w) => w.kind !== "MISSING_FROM_INVENTORY"),
+  };
+  const missingWarnings = rebuildMissingInventoryWarnings(baseMissingInv, rows);
+  const warnings = [
+    ...rebuildDecimalWarnings(withoutMissing, rows),
+    ...missingWarnings,
+  ];
 
   return {
     ...current,
@@ -313,6 +346,7 @@ interface ReconcileState {
   addedMasterItems: NewMasterItemInput[];
 
   result: ReconciliationResult | null;
+  initialMissingInventoryWarnings: ReconciliationResult["warnings"];
   lastExportResult: ExportResult | null;
 
   // Step 3 persisted export preferences
@@ -362,6 +396,7 @@ interface ReconcileState {
   loadLatestDraft: () => Promise<DraftPayload | null>;
   hydrateFromDraft: (draft: DraftPayload) => Promise<void>;
   clearDraftBanner: () => void;
+  clearReconciliationResult: () => void;
   resetSession: () => void;
 
   // Step 2 Editing
@@ -415,6 +450,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   addedMasterItems: [],
 
   result: null,
+  initialMissingInventoryWarnings: [],
   lastExportResult: null,
 
   exportMode: null,
@@ -553,6 +589,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
               discrepancyNotes: {},
               addedMasterItems: [],
               result: null,
+              initialMissingInventoryWarnings: [],
               lastExportResult: null,
               exportMode: null,
               exportOutputPath: "",
@@ -680,7 +717,15 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         addedMasterItems: s.addedMasterItems,
       });
       if (seq !== reconcileSeq) return false;
-      set({ result, step: 2, isLoading: false, hasDraftBanner: false });
+      set({
+        result,
+        initialMissingInventoryWarnings: result.warnings.filter(
+          (w) => w.kind === "MISSING_FROM_INVENTORY",
+        ),
+        step: 2,
+        isLoading: false,
+        hasDraftBanner: false,
+      });
       await get().saveDraftNow();
       return true;
     } catch (err) {
@@ -809,6 +854,11 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       discrepancyNotes: draft.discrepancyNotes ?? {},
       addedMasterItems: draft.addedMasterItems ?? [],
       result: hydratedResult,
+      initialMissingInventoryWarnings: hydratedResult
+        ? hydratedResult.warnings.filter(
+            (w) => w.kind === "MISSING_FROM_INVENTORY",
+          )
+        : [],
       step: hydratedResult ? 2 : 1,
       hasDraftBanner: false,
       lastExportResult: null,
@@ -832,6 +882,20 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
   },
 
   clearDraftBanner: () => set({ hasDraftBanner: false }),
+
+  clearReconciliationResult: () => {
+    reconcileSeq += 1;
+    set({
+      result: null,
+      initialMissingInventoryWarnings: [],
+      lastExportResult: null,
+      overrides: {},
+      discrepancyNotes: {},
+      addedMasterItems: [],
+      exportOutputPath: "",
+    });
+    get().scheduleDraftSave();
+  },
 
   resetSession: () => {
     masterPreviewSeq += 1;
@@ -859,6 +923,7 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
       discrepancyNotes: {},
       addedMasterItems: [],
       result: null,
+      initialMissingInventoryWarnings: [],
       lastExportResult: null,
       exportMode: null,
       exportOutputPath: "",
@@ -882,7 +947,9 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         [field]: value,
       },
     };
-    const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
+    const nextResult = s.result
+      ? recomputeResult(s.result, nextOverrides, s.initialMissingInventoryWarnings)
+      : null;
     const nextNotes = nextResult
       ? pruneResolvedPairs(nextResult.rows, s.discrepancyNotes)
       : s.discrepancyNotes;
@@ -903,7 +970,9 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         reason,
       },
     };
-    const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
+    const nextResult = s.result
+      ? recomputeResult(s.result, nextOverrides, s.initialMissingInventoryWarnings)
+      : null;
     set({ overrides: nextOverrides, result: nextResult });
     get().scheduleDraftSave();
   },
@@ -928,7 +997,9 @@ export const useReconcileStore = create<ReconcileState>((set, get) => ({
         delete nextOverrides[itemId];
       }
     }
-    const nextResult = s.result ? recomputeResult(s.result, nextOverrides) : null;
+    const nextResult = s.result
+      ? recomputeResult(s.result, nextOverrides, s.initialMissingInventoryWarnings)
+      : null;
     const nextNotes = nextResult
       ? pruneResolvedPairs(nextResult.rows, s.discrepancyNotes)
       : s.discrepancyNotes;

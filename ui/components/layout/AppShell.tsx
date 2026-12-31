@@ -34,8 +34,8 @@ export function AppShell({ children }: AppShellProps) {
         </div>
       </div>
       <Toaster
-        position="top-right"
-        offset={{ top: 56, right: 16 }}
+        position="bottom-right"
+        offset={{ bottom: 16, right: 16 }}
         theme={resolvedTheme}
         closeButton
         toastOptions={{

@@ -58,6 +58,7 @@ pub struct ReconcileCoreOutput {
     pub excluded_items: Vec<ExcludedItem>,
     pub sales_price_map: HashMap<String, f64>,
     pub duplicate_kiemke_codes: Vec<String>,
+    pub kiemke_matched_codes: HashSet<String>,
     pub matched_source_names: Vec<MatchedSourceName>,
     pub inferred_groups_from_files: HashMap<String, String>,
     pub kitchen_exceeds_export: Vec<(String, String, f64, f64)>,
@@ -378,10 +379,12 @@ pub fn run_reconcile_core(inputs: &ReconcileInputs) -> ReconcileCoreOutput {
 
     // 5. Process KIỂM KÊ CUỐI NGÀY (GROUP BY SUM + duplicate detection on Master-matched targets only)
     let mut kiemke_counts: HashMap<String, usize> = HashMap::new();
+    let mut kiemke_matched_codes: HashSet<String> = HashSet::new();
     for row in &inputs.kiemke {
         let raw_code = normalize_code(&row.item_id);
         let (target, via_alias) = resolve_alias(&raw_code, "KIEMKE", &inputs.aliases, &master_set);
         if master_set.contains(&target) {
+            kiemke_matched_codes.insert(target.clone());
             *kiemke_counts.entry(target.clone()).or_insert(0) += 1;
             *closing_sum.entry(target.clone()).or_insert(0.0) += row.quantity;
             if via_alias {
@@ -551,6 +554,7 @@ pub fn run_reconcile_core(inputs: &ReconcileInputs) -> ReconcileCoreOutput {
         excluded_items,
         sales_price_map,
         duplicate_kiemke_codes,
+        kiemke_matched_codes,
         matched_source_names,
         inferred_groups_from_files,
         kitchen_exceeds_export,

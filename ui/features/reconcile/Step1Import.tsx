@@ -110,6 +110,9 @@ export function Step1Import() {
 
   const masterItemsCount = useConfigStore((s) => s.masterItems.length);
   const setMasterWorkbook = useReconcileStore((s) => s.setMasterWorkbook);
+  const clearReconciliationResult = useReconcileStore(
+    (s) => s.clearReconciliationResult,
+  );
 
   // Phase 4: One-click next-month rollover state
   const [rolloverOpen, setRolloverOpen] = useState(false);
@@ -195,6 +198,7 @@ export function Step1Import() {
         useSqliteClosing: false,
       });
       await setMasterWorkbook(res.outputPath, res.targetSheetName);
+      clearReconciliationResult();
       setRolloverOpen(false);
       toast.success(
         `Đã tạo bộ sheet ${res.targetSheetName}, ${res.targetNoteSheetName} và ${res.targetKitchenSheetName} (${res.skuCount} mã)`,

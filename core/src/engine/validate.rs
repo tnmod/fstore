@@ -211,6 +211,55 @@ pub fn run_validations(inputs: &ReconcileInputs, core: &ReconcileCoreOutput) -> 
     }
 
     // -------------------------------------------------------------------------
+    // V1-INV: Suspected omitted item in stocktake file (prev > 0, absent from KK, expected > 0)
+    // -------------------------------------------------------------------------
+    if !inputs.kiemke.is_empty() {
+        for row in &core.rows {
+            if core.kiemke_matched_codes.contains(&row.item_id) {
+                continue;
+            }
+            if row.overridden_fields.iter().any(|f| f == "closingStock") {
+                continue;
+            }
+            if row.prev_stock_final <= 1e-6
+                || row.closing_final.abs() >= 1e-6
+                || row.diff <= 1e-6
+            {
+                continue;
+            }
+            let expected = round6(
+                row.prev_stock_final + row.nhap_final - row.ban_final - row.xuat_huy_final,
+            );
+            if expected <= 1e-6 {
+                continue;
+            }
+            warnings.push(ValidationWarning {
+                id: next_id("V1-MISSINV"),
+                kind: WarningKind::MissingFromInventory,
+                severity: "WARN".to_string(),
+                item_id: row.item_id.clone(),
+                item_name: row.item_name.clone(),
+                source: "KIEMKE".to_string(),
+                message: format!(
+                    "Tồn đầu {} + Nhập {} − Bán {} − Xuất hủy {} = dự kiến còn {}, nhưng mã này vắng mặt hoàn toàn trong file Kiểm kê nên đang tạm tính Tồn cuối = 0. Kiểm tra lại tủ thực tế xem có bị bỏ sót kiểm kê không.",
+                    round6(row.prev_stock_final),
+                    round6(row.nhap_final),
+                    round6(row.ban_final),
+                    round6(row.xuat_huy_final),
+                    expected
+                ),
+                quantity: Some(expected),
+                unit_id: Some(row.unit_id.clone()),
+                master_name: Some(row.item_name.clone()),
+                file_name_value: None,
+                suggested_master_code: None,
+                suggested_master_name: None,
+                similarity: None,
+            });
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // V2: Name–Code mismatch (< 0.45 similarity) on matched Master items
     // -------------------------------------------------------------------------
     let mut seen_v2: HashSet<(String, String, String)> = HashSet::new();
@@ -792,5 +841,85 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.kind == WarningKind::NonKitchenWasteVoucher && w.item_id == "XH00099999"));
+    }
+
+    #[test]
+    fn test_v1_missing_from_inventory_precision() {
+        let mk_kk = |code: &str, qty: f64| RawInventoryRow {
+            item_id: code.to_string(),
+            item_name: code.to_string(),
+            unit_id: Some("CAI".to_string()),
+            quantity: qty,
+        };
+        let mk_sale = |code: &str, qty: f64| RawSalesRow {
+            item_id: code.to_string(),
+            item_name: code.to_string(),
+            group_name: None,
+            category_name: None,
+            unit_id: Some("CAI".to_string()),
+            quantity: qty,
+            unit_price: 50000.0,
+        };
+
+        // 1. Triggers for VN201074 (prev=12, sold=4, absent from KK -> expected=8)
+        //    Does NOT trigger for:
+        //    - SOLD_OUT (prev=4, sold=4, absent from KK -> expected=0)
+        //    - EXPLICIT_ZERO (prev=5, in KK with qty=0)
+        //    - FRESH_ITEM (prev=0, nhap=3, absent from KK)
+        //    - OVERRIDDEN (prev=6, absent from KK, closingStock overridden to 6)
+        let mut overrides = std::collections::HashMap::new();
+        overrides.insert(
+            "OVERRIDDEN".to_string(),
+            crate::models::OverrideInput {
+                prev_stock: None,
+                nhap: None,
+                ban: None,
+                xuat_huy: None,
+                closing_stock: Some(6.0),
+                reason: Some("Bổ sung kiểm kê".to_string()),
+            },
+        );
+
+        let inputs = ReconcileInputs {
+            master_rows: vec![
+                mk_master("VN201074", "(CK) SEMI CARAMEL WALNUT POUND CAKE", 12.0),
+                mk_master("SOLD_OUT", "SOLD OUT BREAD", 4.0),
+                mk_master("EXPLICIT_ZERO", "COUNTED ZERO CAKE", 5.0),
+                mk_master("FRESH_ITEM", "FRESH BREAD", 0.0),
+                mk_master("OVERRIDDEN", "OVERRIDDEN CAKE", 6.0),
+            ],
+            nhap: vec![RawMovementRow {
+                item_id: "FRESH_ITEM".to_string(),
+                item_name: "FRESH BREAD".to_string(),
+                group_code: None,
+                group_name: None,
+                unit_id: Some("CAI".to_string()),
+                quantity: 3.0,
+            }],
+            sales: vec![mk_sale("VN201074", 4.0), mk_sale("SOLD_OUT", 4.0)],
+            kiemke: vec![mk_kk("EXPLICIT_ZERO", 0.0)],
+            overrides,
+            ..Default::default()
+        };
+        let core = run_reconcile_core(&inputs);
+        let v = run_validations(&inputs, &core);
+        let hits: Vec<_> = v
+            .warnings
+            .iter()
+            .filter(|w| w.kind == WarningKind::MissingFromInventory)
+            .collect();
+        assert_eq!(hits.len(), 1, "expected exactly 1 hit, got {hits:?}");
+        assert_eq!(hits[0].item_id, "VN201074");
+        assert_eq!(hits[0].quantity, Some(8.0));
+
+        // 2. Does NOT fire when no kiemke file is loaded at all
+        let mut no_kk = inputs.clone();
+        no_kk.kiemke.clear();
+        let core_no_kk = run_reconcile_core(&no_kk);
+        let v_no_kk = run_validations(&no_kk, &core_no_kk);
+        assert!(!v_no_kk
+            .warnings
+            .iter()
+            .any(|w| w.kind == WarningKind::MissingFromInventory));
     }
 }

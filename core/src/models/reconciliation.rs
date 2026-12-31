@@ -171,6 +171,7 @@ pub enum WarningKind {
     DecimalQuantity,
     BomAnomaly,
     DuplicateInventoryRow,
+    MissingFromInventory,
     NameCodeMismatch,
     AliasSuggestion,
     NewProductSku,

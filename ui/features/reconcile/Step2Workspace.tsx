@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DiscrepancyTab } from "@/features/reconcile/DiscrepancyTab";
 import { ReconcileTable } from "@/features/reconcile/ReconcileTable";
 import { WarningsTab } from "@/features/reconcile/WarningsTab";
-import { humanizeWarningMessage } from "@/lib/format";
+import { humanizeWarningMessage, splitWarningsByTier } from "@/lib/format";
 import { useDirection, useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { useReconcileStore } from "@/store/useReconcileStore";
@@ -131,6 +131,15 @@ export function Step2Workspace() {
   if (!result) return null;
 
   const { summary } = result;
+  const { dataAlerts, unmappedInfo } = splitWarningsByTier(result.warnings);
+  const warningCaption =
+    dataAlerts.length > 0 && unmappedInfo.length > 0
+      ? `${dataAlerts.length} cảnh báo · ${unmappedInfo.length} mã mới`
+      : dataAlerts.length > 0
+        ? `${dataAlerts.length} cảnh báo dữ liệu · Đã sửa ${summary.overriddenCount}`
+        : unmappedInfo.length > 0
+          ? `${unmappedInfo.length} mã ngoài danh mục · Bỏ qua ${summary.excludedCount}`
+          : `Đã sửa ${summary.overriddenCount} · Bỏ qua ${summary.excludedCount}`;
 
   const handleJumpToRow = (itemId: string) => {
     setFilterMode("all");
@@ -274,16 +283,18 @@ export function Step2Workspace() {
               Cần kiểm tra
             </span>
             <span className="text-[10px] text-muted-foreground/80 font-mono tabular-nums whitespace-nowrap">
-              Đã sửa {summary.overriddenCount} · Bỏ qua {summary.excludedCount}
+              {warningCaption}
             </span>
           </div>
           <NumericRoll
             value={summary.warningCount}
             className={cn(
               "font-mono text-sm font-semibold",
-              summary.warningCount > 0
+              dataAlerts.length > 0
                 ? "text-[var(--diff-surplus-fg)]"
-                : "text-foreground",
+                : unmappedInfo.length > 0
+                  ? "text-muted-foreground"
+                  : "text-foreground",
             )}
           />
         </button>
@@ -331,7 +342,14 @@ export function Step2Workspace() {
             >
               Cần kiểm tra
               {summary.warningCount > 0 ? (
-                <span className="inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full border border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)] text-[10px] font-semibold font-mono tabular-nums leading-none">
+                <span
+                  className={cn(
+                    "inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full border text-[10px] font-semibold font-mono tabular-nums leading-none",
+                    dataAlerts.length > 0
+                      ? "border-[var(--diff-surplus-border)] bg-[var(--diff-surplus-bg)] text-[var(--diff-surplus-fg)]"
+                      : "border-border bg-muted text-muted-foreground",
+                  )}
+                >
                   {summary.warningCount}
                 </span>
               ) : null}

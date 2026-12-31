@@ -1033,3 +1033,92 @@ fn qa_synthetic_edge_cases() {
     .unwrap();
     assert!(!db.list_master_items(false).unwrap().iter().find(|m| m.item_id == "VN100095").unwrap().is_active);
 }
+
+#[test]
+fn qa_dec31_end_of_month_stocktake_and_missing_inventory() {
+    let d31 = ex_input().join("31-12");
+    if !d31.exists() {
+        eprintln!("[CI skip] missing local fixture: {}", d31.display());
+        return;
+    }
+    let m30 = d31.join("PHIEU_CHENH_LECH_SP_BAN_20261230.xlsx");
+    let n31 = d31.join("BAO_CAO_TONG_HOP_NHAP_KHO_THEO_SAN_PHAM_(31_12_2026-31_12_2026).xlsx");
+    let s31 = d31.join("accounting_general_item--31_12_26.xlsx");
+    let x31 = d31.join("BAO_CAO_TONG_HOP_XUAT_KHO_THEO_SAN_PHAM_(31_12_2026-31_12_2026).xlsx");
+    let xh31 = d31.join("XH00010480.xlsx");
+    let kk31 = d31.join("KK00004169.xlsx");
+
+    let db = Database::open_in_memory().unwrap();
+    let prev30 = preview_master_workbook(&m30, Some("THÁNG 12"))
+        .unwrap()
+        .day_blocks
+        .last()
+        .unwrap()
+        .start_col;
+
+    let base_req = ReconciliationRequest {
+        reconcile_date: "2026-12-31".to_string(),
+        source_mode: SourceMode::Excel,
+        master_workbook_path: Some(m30.to_string_lossy().to_string()),
+        master_sheet_name: Some("THÁNG 12".to_string()),
+        prev_block_start_col: Some(prev30),
+        nhap_paths: vec![n31.to_string_lossy().to_string()],
+        sales_path: Some(s31.to_string_lossy().to_string()),
+        sales_sheet_name: None,
+        xuat_paths: vec![x31.to_string_lossy().to_string()],
+        kitchen_loss_paths: vec![xh31.to_string_lossy().to_string()],
+        kiemke_path: Some(kk31.to_string_lossy().to_string()),
+        overrides: HashMap::new(),
+        added_master_items: Vec::new(),
+    };
+
+    let res = run_reconciliation_service(&db, base_req.clone()).unwrap();
+    assert_eq!(res.summary.total_items, 142);
+
+    // Seed v2 filters all 15 end-of-month packaging/raw/candle rows from KK00004169
+    let new_sku_warns: Vec<_> = res
+        .warnings
+        .iter()
+        .filter(|w| w.kind == WarningKind::NewProductSku)
+        .collect();
+    assert!(
+        new_sku_warns.is_empty(),
+        "Expected 0 NewProductSku warnings on 31-12, got: {new_sku_warns:?}"
+    );
+
+    // Master-first join keeps VN300116 ALBA MINERAL WATER untouched despite VN3 prefix rule
+    let alba = res.rows.iter().find(|r| r.item_id == "VN300116").unwrap();
+    assert_eq!(alba.prev_stock_final, 44.0);
+    assert_eq!(alba.closing_final, 40.0);
+    assert_eq!(alba.diff, 4.0);
+
+    // Exact 1 MissingFromInventory hit: VN201074 (expected 8)
+    let miss_inv: Vec<_> = res
+        .warnings
+        .iter()
+        .filter(|w| w.kind == WarningKind::MissingFromInventory)
+        .collect();
+    assert_eq!(miss_inv.len(), 1, "Expected 1 MissingFromInventory, got {miss_inv:?}");
+    assert_eq!(miss_inv[0].item_id, "VN201074");
+    assert_eq!(miss_inv[0].quantity, Some(8.0));
+
+    // Overriding VN201074 closingStock to 8 clears the warning
+    let mut ov = HashMap::new();
+    ov.insert(
+        "VN201074".to_string(),
+        OverrideInput {
+            prev_stock: None,
+            nhap: None,
+            ban: None,
+            xuat_huy: None,
+            closing_stock: Some(8.0),
+            reason: Some("Bổ sung kiểm kê sót cuối tháng".to_string()),
+        },
+    );
+    let mut ov_req = base_req;
+    ov_req.overrides = ov;
+    let res_fixed = run_reconciliation_service(&db, ov_req).unwrap();
+    assert!(res_fixed.warnings.is_empty());
+    assert_eq!(res_fixed.summary.matched_count, 138);
+    assert_eq!(res_fixed.summary.discrepancy_count, 4);
+}

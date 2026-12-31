@@ -20,6 +20,7 @@ interface ConfigState {
   deleteAlias: (sourceCode: string) => Promise<void>;
 
   upsertRule: (rule: ExclusionRule) => Promise<ExclusionRule>;
+  bulkUpsertRules: (rules: ExclusionRule[]) => Promise<number>;
   deleteRule: (id: number) => Promise<void>;
 }
 
@@ -84,6 +85,13 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     const exclusionRules = await api.listExclusionRules(false);
     set({ exclusionRules });
     return saved;
+  },
+
+  bulkUpsertRules: async (rules) => {
+    const count = await api.bulkUpsertExclusionRules(rules);
+    const exclusionRules = await api.listExclusionRules(false);
+    set({ exclusionRules });
+    return count;
   },
 
   deleteRule: async (id) => {

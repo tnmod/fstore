@@ -1,4 +1,4 @@
-import type { InputFileType } from "@/types/fstore";
+import type { InputFileType, ValidationWarning } from "@/types/fstore";
 
 export function formatQty(val: number): string {
   const rounded = Math.round(val * 1000) / 1000;
@@ -137,6 +137,87 @@ export function humanizeWarningMessage(message: string): string {
     .replace(/\bXUAT\b/g, "Xuất hủy")
     .replace(/\bBOM\b/g, "định lượng")
     .replace(/\bSKU\b/g, "mã hàng");
+}
+
+export function isDataAlertWarning(w: ValidationWarning): boolean {
+  return w.kind !== "NEW_PRODUCT_SKU" && w.kind !== "ALIAS_SUGGESTION";
+}
+
+export function splitWarningsByTier(warnings: ValidationWarning[]): {
+  dataAlerts: ValidationWarning[];
+  unmappedInfo: ValidationWarning[];
+} {
+  const dataAlerts: ValidationWarning[] = [];
+  const unmappedInfo: ValidationWarning[] = [];
+  for (const w of warnings) {
+    if (isDataAlertWarning(w)) dataAlerts.push(w);
+    else unmappedInfo.push(w);
+  }
+  return { dataAlerts, unmappedInfo };
+}
+
+export function looksLikeNonFoodOrSupply(
+  itemName: string,
+  unitId?: string | null,
+): boolean {
+  const u = (unitId ?? "").trim().toUpperCase();
+  if (u === "KG" || u === "LIT" || u === "LÍT" || u === "CUON" || u === "CUỘN") {
+    return true;
+  }
+  const n = itemName.trim().toUpperCase();
+  const strongKeywords = [
+    "PAPER CUP",
+    "CUP SLEEVE",
+    "CANDLE",
+    "STRAW",
+    "GLOVE",
+    "NAPKIN",
+    "FORK",
+    "SPOON",
+    "FACE MASK",
+    "HEAD COVER",
+    "GARBAGE BAG",
+    "SHOPPING BAG",
+    "OPP BAG",
+    "PP BAG",
+    "BAGUETTE BAG",
+    "STICKER",
+    "COVER BOX",
+    "ROASTED COFFEE",
+    "DECO SNOW",
+    "PARCHMENT",
+    "SILICON PAPER",
+    "WAX PAPER",
+    "TISUE",
+    "TISSUE",
+    "TOWER ROLL",
+    "RECEIPT PAPER",
+  ];
+  if (strongKeywords.some((kw) => n.includes(kw))) return true;
+
+  const foodKeywords = [
+    "CAKE",
+    "BREAD",
+    "COOKIE",
+    "PASTRY",
+    "SANDWICH",
+    "SALAD",
+    "TART",
+    "PUDDING",
+    "DONUT",
+    "MACARON",
+    "CROISSANT",
+    "CASTELLA",
+    "MADELEINE",
+    "MADELIENE",
+    "LOAF",
+    "ROLL",
+    "MOCHI",
+  ];
+  if (foodKeywords.some((kw) => n.includes(kw))) return false;
+
+  const weakKeywords = ["BAG", "BOX", "LID", "TRAY", "BOWL", "PAPER", "SLEEVE"];
+  return weakKeywords.some((kw) => n.includes(kw));
 }
 
 export const DISCREPANCY_REASON_OPTIONS = [

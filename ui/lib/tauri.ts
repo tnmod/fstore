@@ -176,6 +176,11 @@ export const api = {
       ? devPreviewMock.upsertExclusionRule(rule)
       : invoke<ExclusionRule>("upsert_exclusion_rule", { rule }),
 
+  bulkUpsertExclusionRules: (rules: ExclusionRule[]) =>
+    useDevMock()
+      ? devPreviewMock.bulkUpsertExclusionRules(rules)
+      : invoke<number>("bulk_upsert_exclusion_rules", { rules }),
+
   deleteExclusionRule: (id: number) =>
     useDevMock()
       ? devPreviewMock.deleteExclusionRule(id)

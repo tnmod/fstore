@@ -47,6 +47,7 @@ pub fn run() {
             config_cmd::delete_sku_alias,
             config_cmd::list_exclusion_rules,
             config_cmd::upsert_exclusion_rule,
+            config_cmd::bulk_upsert_exclusion_rules,
             config_cmd::delete_exclusion_rule,
             history_cmd::list_sessions,
             history_cmd::get_session_detail,

@@ -106,6 +106,17 @@ pub fn upsert_exclusion_rule(
 }
 
 #[tauri::command]
+pub fn bulk_upsert_exclusion_rules(
+    state: State<'_, AppState>,
+    rules: Vec<ExclusionRule>,
+) -> Result<usize, String> {
+    state
+        .db
+        .bulk_upsert_exclusion_rules(&rules)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn delete_exclusion_rule(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     state
         .db

@@ -122,7 +122,20 @@ export function SessionHistoryPage() {
               </TableRow>
             ) : (
               sessions.map((s) => (
-                <TableRow key={s.id}>
+                <TableRow
+                  key={s.id}
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    if (
+                      (e.target as HTMLElement).closest(
+                        "button, a, input, [role='checkbox']",
+                      )
+                    ) {
+                      return;
+                    }
+                    void openDetail(s.id);
+                  }}
+                >
                   <TableCell className="text-xs font-mono font-medium tabular-nums">
                     {formatDateVn(s.reconcileDate)}
                   </TableCell>
